@@ -65,11 +65,11 @@ def _short(v: float) -> str:
 
 
 def _headline(v: float) -> str:
-    """KPI tile style: full figure up to a million, then 10.16M."""
+    """KPI tile style: full figure below ten million, then 10.16M."""
     a = abs(v)
     if a >= 1e9:
         s = f"{a / 1e9:.2f}B"
-    elif a >= 1e6:
+    elif a >= 1e7:
         s = f"{a / 1e6:.2f}M"
     elif a >= 100 or a == int(a):
         s = f"{a:,.0f}"
@@ -241,7 +241,7 @@ def _trend(cur: dict, prev: dict | None, cur_label: str, prev_label: str):
             p = list(accumulate(float(v) for v in prev["daily"].values()))
             handles += ax.plot(range(len(p)), p, color=FAINT, lw=1.6, ls=(0, (4, 3)), label=prev_label)
             top = max(p + spent) or 1
-            if p and p[-1] and (len(p) != len(spent) or abs(p[-1] - spent[-1]) > top * 0.07):
+            if p and p[-1] and abs(p[-1] - spent[-1]) > top * 0.07:
                 ax.annotate(_short(p[-1]), (len(p) - 1, p[-1]), xytext=(7, 0), textcoords="offset points",
                             fontsize=8, color=MUTED, va="center")
         ax.fill_between(x, spent, color=ACCENT, alpha=0.10, lw=0)
