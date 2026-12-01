@@ -292,13 +292,13 @@ async def build_report(s: AsyncSession, user: User, kind: str, today: date | Non
     if kind == "day":
         trend, trend_prev = mtd, pmtd
         trend_label, trend_prev_label = f"{m_start:%B} to date", f"{pm_start:%B}, same days"
-        trend_caption = f"Cumulative, {m_start:%d %b} – {end:%d %b}"
+        trend_caption = f"{m_start:%d %b} – {end:%d %b}"
     elif kind == "week":
         trend, trend_prev, trend_label, trend_prev_label, trend_caption = cur, prev, "", "", ""
     else:
         trend, trend_prev = cur, prev
         trend_label, trend_prev_label = period.replace(" (to date)", "").replace(" (year to date)", ""), prev_long
-        trend_caption = f"Cumulative, {start:%d %b} – {end:%d %b}"
+        trend_caption = f"{start:%d %b} – {end:%d %b}"
     if kind == "day":
         tiles = [
             {"label": "Spent today", "value": headline(float(cur["expense"])),
@@ -341,8 +341,8 @@ async def build_report(s: AsyncSession, user: User, kind: str, today: date | Non
     wchart = None
     if work and work["days"]:
         wchart = work_chart(work, {"period": period, "range": range_text, "currency": c, "prev_work": pw,
-                                   "prev_short": prev_short, "footer": spec["footer"]})
+                                   "prev_short": prev_short, "prev_label": spec["prev_label"], "footer": spec["footer"]})
     return Report("\n".join(lines), chart, wchart)
 
 
-GOOD_BAR, BAD_BAR, NAVY_BAR = "#0f7b3c", "#c2362f", "#0b1f3a"
+GOOD_BAR, BAD_BAR, NAVY_BAR = "#1aab40", "#d64554", "#12239e"  # Power BI theme accents
