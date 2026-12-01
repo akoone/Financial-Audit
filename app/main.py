@@ -38,6 +38,7 @@ COMMANDS = [
     ("reports", "Automatic report times"),
     ("connect", "Automatic bank alerts"),
     ("export", "Download CSV"),
+    ("powerbi", "Live data links for Power BI / Excel"),
     ("help", "How to use"),
 ]
 SHORT_DESCRIPTION = "Track spending, income, accounts and net worth. Receipts, bank alerts, reports and an app with charts."

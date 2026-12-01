@@ -51,6 +51,7 @@ HELP = """<b>How to log money</b>
 /accounts, /addaccount, /value, /default – manage accounts
 /reports – automatic report times
 /export – CSV of all transactions
+/powerbi – live data links for Power BI / Excel
 /statement – month-end statement (opening vs closing)
 /backup – full backup file · /edits – change history
 /connect – automatic bank alerts from your phone
@@ -580,6 +581,32 @@ async def cb_setdate(cb: CallbackQuery, s, user):
     await s.flush()
     await cb.message.edit_text(tx_line(t), reply_markup=tx_kb(t))
     await cb.answer("Date changed")
+
+
+# ---------- Power BI / Excel data feed ----------
+
+@router.message(Command("powerbi"))
+async def powerbi_cmd(msg: Message, command: CommandObject, s, user):
+    if not await require_user(msg, user):
+        return
+    from . import powerbi
+    url = get_settings().public_url
+    if not url:
+        await msg.answer("The Power BI link needs the bot's web address (WEBAPP_URL in .env). "
+                         "Until then, use /export for a CSV file.")
+        return
+    new = (command.args or "").strip().lower() == "new"
+    token = await powerbi.ensure_token(s, user, new=new)
+    lines = ["<b>📈 Power BI / Excel data links</b>" + (" (new links, the old ones no longer work)" if new else ""),
+             "Read-only, your data only. Each link is one table:", ""]
+    for name, link in powerbi.links(url, token).items():
+        lines.append(f"<b>{name}</b> – {html.escape(powerbi.TABLES[name])}\n<code>{link}</code>")
+    lines += ["", "<b>Power BI Desktop</b>: Home → Get data → Web → paste a link → OK → Load. "
+                  "Repeat for each table you want. Refresh pulls the latest data.",
+              "<b>Excel</b>: Data → From Web → paste a link.",
+              "<b>Google Sheets</b>: <code>=IMPORTDATA(\"link\")</code>",
+              "", "Keep these links private. If one leaks: <code>/powerbi new</code> replaces them all."]
+    await msg.answer("\n".join(lines))
 
 
 # ---------- bank alerts from phone ----------

@@ -36,6 +36,8 @@ class User(Base):
     language: Mapped[str] = mapped_column(String(8), default="en")
     default_account_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     ingest_token: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    # read-only data feed for Power BI / Excel (Get data > Web); /powerbi new replaces it
+    data_token: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 

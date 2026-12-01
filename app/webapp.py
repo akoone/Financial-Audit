@@ -24,11 +24,11 @@ from aiogram import Bot, Dispatcher
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.types import BufferedInputFile
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import ai, db, fx, importers, ocr, services as sv
+from . import ai, db, fx, importers, ocr, powerbi, services as sv
 from .config import get_settings
 from .models import (
     ACCOUNT_TYPES, LIABILITY_TYPES, VALUED_TYPES, Account, AuditLog, Category, CategoryRule, ReceiptItem,
@@ -1132,6 +1132,32 @@ def create_app(bot: Bot | None = None, dp: Dispatcher | None = None) -> FastAPI:
             raise HTTPException(409, "Open the chat with the bot and press Start, then try again.")
         await s.commit()
         return {"ok": True}
+
+    # ---------- Power BI / Excel data feed (read-only, per-user secret link) ----------
+
+    @app.get("/bi/{token}/{table}.csv")
+    async def bi_table(token: str, table: str):
+        if table not in powerbi.TABLES:
+            raise HTTPException(404, f"unknown table; use one of: {', '.join(powerbi.TABLES)}")
+        async with db.session() as s:
+            user = await powerbi.user_for_token(s, token)
+            if not user:
+                raise HTTPException(404, "unknown link")
+            data = await powerbi.csv_bytes(s, user, table)
+        return Response(data, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'inline; filename="{table}.csv"',
+                                 "Cache-Control": "no-store"})
+
+    @app.get("/api/powerbi")
+    async def bi_links(new: bool = False, ctx: Ctx = Depends(get_ctx)):
+        user = ctx.need()
+        async with db.session() as s:
+            user = await s.get(User, user.id)
+            token = await powerbi.ensure_token(s, user, new=new)
+            await s.commit()
+        base = get_settings().public_url
+        return {"links": powerbi.links(base, token) if base else {}, "tables": powerbi.TABLES,
+                "base_url": base}
 
     # ---------- bank alerts from the phone ----------
 
