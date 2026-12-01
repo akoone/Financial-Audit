@@ -9,12 +9,16 @@ It works for anyone who opens it. Every Telegram user gets their own separate da
 | Feature | How you use it |
 | --- | --- |
 | Quick entry | `35 coffee`, `12.5 usd taxi card`, `+3000 salary`, `45 groceries yesterday #trip` |
+| Several at once | One entry per line in a single message (`35k lunch` / `12k taxi` / `+500k salary`). Works without AI. Lines it can't read are listed back; **Undo all** removes the batch |
+| Repeating entries | Tap 🔁 **Repeat** under an entry, pick **Repeat** on the app's Add screen, or `/repeat monthly 25 500k rent` · `/repeat weekly fri 30k gym`. Logged automatically each morning, missed days are caught up after downtime. `/repeat` lists them with stop buttons (also under More in the app) |
+| Evening reminder | On days with nothing logged, a nudge at 21:00 (`/remind 21:30`, `/remind off`, or More in the app) with how many of the last 7 days are recorded and a **Nothing else today** button that marks the day complete |
+| Balance check | Every Sunday with the reminder, or any time with `/check`: shows cash, bank and card balances. Tap one and reply with the real amount (or `/check Cash 85000`); the gap is saved as a balance correction, not as spending, so totals stay right when something was missed |
 | Auto-categories | Guessed from keywords, then from your own corrections (it learns), then AI |
 | Transfers | `500 bank>cash`, or `1000 usd>bank 1350000` to record the amount you actually received |
 | Multi-currency | Log any currency. Daily exchange rates are used for totals in your base currency |
 | Receipt photos & payment screenshots | Send a photo or a Click/Payme/bank-app screenshot, or take one with the camera inside the app. With an AI key every line is read and categorized. Without one, free OCR reads the total, date and store: OCR.space (if `OCR_SPACE_API_KEY` is set) with Tesseract as the fallback |
 | Bank alerts | Forward a bank SMS or notification text, or have your phone send it automatically (`/connect`) |
-| Bank statements | Send a CSV or PDF statement, with the account name as the caption. Duplicates are skipped |
+| Bank statements | Send a CSV or PDF statement. Without a caption the bot asks which account it's from (buttons); with the account name as the caption it imports straight away. Duplicates are skipped |
 | No double counting | A receipt and a bank alert for the same purchase are matched and counted once |
 | Reports | Sent automatically every day, every Sunday and on the 1st of the month, or on demand with `/report week`. You choose the send times (24-hour) in the app. Each report is laid out like a company financial report: a Power BI-style dashboard image (title bar with filter chips, KPI cards with change vs the previous period, cumulative spending line, category donut, clustered bars, daily columns and an income-statement matrix) and a text statement with numbered sections and aligned tables: key figures, highlights, spending by category, largest expenses, balance sheet (monthly), work, and analyst commentary from the AI when an AI key is set. Comparisons are like for like: mid-period, the previous period is cut to the same number of days. Samples: `screenshots/report-*.png` |
 | Power BI / Excel | `/powerbi` (or More → Power BI / Excel live links in the app) gives private, read-only CSV links to your data: transactions, monthly totals, categories, accounts, net worth history and work days. Power BI loads them with Get data → Web and refreshes them; Excel and Google Sheets work too. `/powerbi new` replaces the links. See [POWERBI.md](POWERBI.md) |
@@ -84,6 +88,7 @@ app/
   main.py        starts the bot (polling, or webhook on Render), scheduler and web server
   bot.py         Telegram commands, quick entry, receipts, statements, edit buttons
   parser.py      quick-entry grammar
+  collect.py     repeating entries, evening reminder, days marked complete, balance check list
   services.py    accounts, transactions, transfers, balances, net worth, stats, CSV export
   categories.py  default categories and keywords
   importers.py   bank alert saving with de-duplication, CSV/PDF statement import
@@ -105,6 +110,6 @@ Run the tests with `pip install -r requirements-dev.txt && pytest`.
 
 ## Next steps (v2 ideas)
 
-Budgets with alerts, recurring payments (rent, subscriptions), savings goals, open banking where your country allows it, and replies in more languages (Uzbek, Russian).
+Budgets with alerts, savings goals, voice messages (needs an AI key), open banking where your country allows it, and replies in more languages (Uzbek, Russian).
 
 Keeping the service awake on Render's free plan: the bot pings its own `/health` every 10 minutes; add an outside ping such as cron-job.org (see DEPLOY.md). On Oracle Cloud none of this is needed.

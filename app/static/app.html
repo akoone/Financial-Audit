@@ -1406,6 +1406,8 @@ function renderAdd() {
       <button type="button" class="chip ${a.date === todayIso() ? "on" : ""}" data-d="0">Today</button>
       <button type="button" class="chip ${a.date === yesterdayIso() ? "on" : ""}" data-d="1">Yesterday</button>
       <input class="chip date ${other ? "on" : ""}" type="date" id="a-day" value="${a.date}" max="${todayIso()}" aria-label="Another date"></div></div>
+    ${a.type !== "transfer" ? `<div class="field"><span class="label">Repeat (rent, phone, salary…)</span><div class="chips" id="a-rep">${[["", "Never"], ["month", "Every month"], ["week", "Every week"]].map(([k, l]) => `<button type="button" class="chip ${(a.repeat || "") === k ? "on" : ""}" data-rep="${k}">${l}</button>`).join("")}</div>
+      ${a.repeat ? `<div class="muted small" style="margin:6px 4px 0">Logged automatically ${a.repeat === "month" ? "on day " + +a.date.slice(8) + " of each month" : "every " + new Date(a.date + "T12:00").toLocaleDateString("en", {weekday: "long"})}. Stop it any time under More.</div>` : ""}</div>` : ""}
     <button class="btn" id="a-save" style="margin-top:20px">Save</button>
     <div class="muted small" style="text-align:center;margin-top:10px">Tip: you can also just type <b>50k lunch</b> in the chat.</div>`;
   $$("#a-type button", el).forEach(b => b.onclick = () => {
@@ -1431,6 +1433,7 @@ function renderAdd() {
   $("#a-note", el).oninput = e => { a.note = e.target.value; a.merchant = ""; clearTimeout(guessTimer); guessTimer = setTimeout(guessCategory, 350); };
   $$("#a-date [data-d]", el).forEach(b => b.onclick = () => { a.date = b.dataset.d === "0" ? todayIso() : yesterdayIso(); renderAdd(); });
   $("#a-day", el).onchange = e => { if (e.target.value) { a.date = e.target.value; renderAdd(); } };
+  $$("#a-rep [data-rep]", el).forEach(b => b.onclick = () => { a.repeat = b.dataset.rep; haptic("light"); renderAdd(); });
   $("#a-save", el).onclick = saveAdd;
   $("#a-debt", el).onclick = () => openNewDebt();
   if ($("#a-cat-new", el)) {
@@ -1531,6 +1534,7 @@ async function saveAdd(e) {
     body.currency = a.currency;
     if (a.category_id) body.category_id = a.category_id;
     if (a.merchant) body.merchant = a.merchant;
+    if (a.repeat) body.repeat = a.repeat;
   }
   e.target.disabled = true;
   try {
@@ -1538,7 +1542,7 @@ async function saveAdd(e) {
     const t = r.transaction;
     haptic("success");
     const what = t.type === "transfer" ? `${t.account} → ${t.to_account}` : (t.category || t.type);
-    toast(`Saved: ${t.type === "income" ? "+" : ""}${num(t.amount)} ${t.currency} · ${what}`, {label: "Undo", run: async () => {
+    toast(`Saved: ${t.type === "income" ? "+" : ""}${num(t.amount)} ${t.currency} · ${what}${r.repeat ? " · repeats " + r.repeat.when : ""}`, {label: "Undo", run: async () => {
       try { await api(`/api/transactions/${t.id}`, {method: "DELETE"}); toast("Removed"); await afterChange(); if (S.view !== "add") show(S.view); }
       catch (err) { toast(err.message); }
     }});
@@ -1997,6 +2001,12 @@ async function openPowerBi(fresh = false) {
 }
 
 // ---------- statement, files, settings ----------
+function recurringList(items) {
+  if (!items.length) return `<div class="muted small" style="padding:6px 0">None yet.</div>`;
+  return items.map(r => `<div class="kv" style="align-items:center;gap:8px"><span class="grow">${r.type === "income" ? "+" : ""}${num(r.amount)} ${esc(r.currency)} · ${esc(r.note || r.category)}
+    <div class="muted small">${esc(r.account)} · ${esc(r.when)} · next ${esc(r.next)}</div></span>
+    <button type="button" class="link small" data-stop="${r.id}">Stop</button></div>`).join("");
+}
 function renderMore() {
   const el = $("#v-more"), m = S.me;
   if (!S.stmtMonth) S.stmtMonth = serverToday().slice(0, 7);
@@ -2020,6 +2030,14 @@ function renderMore() {
         <span class="time24"><select data-h="${r.kind}" aria-label="${labels[r.kind][0]} hour">${Array.from({length: 24}, (_, i) => String(i).padStart(2, "0")).map(h => `<option ${h === hh ? "selected" : ""}>${h}</option>`).join("")}</select>:<select data-m="${r.kind}" aria-label="${labels[r.kind][0]} minutes">${mins.map(x => `<option ${x === mm ? "selected" : ""}>${x}</option>`).join("")}</select></span>
         <label class="switch"><input type="checkbox" data-on="${r.kind}" ${r.enabled ? "checked" : ""} aria-label="${labels[r.kind][0]}"><span></span></label></div>`; }).join("")}</div>
     <div class="muted small" style="margin:6px 4px 0">24-hour time in ${esc(m.user.timezone)}. Changes apply right away.</div>
+    <div class="section-title">Keeping records complete</div>
+    <div class="card" id="remind">${(() => {
+      const [hh, mm] = (m.remind_time || "21:00").split(":"), mins = [...new Set([...Array.from({length: 12}, (_, i) => String(i * 5).padStart(2, "0")), mm])].sort();
+      return `<div class="switch-row"><div class="grow" style="min-width:0">Evening reminder<div class="sub">Only if nothing logged</div></div>
+        <span class="time24"><select id="rm-h" aria-label="Reminder hour">${Array.from({length: 24}, (_, i) => String(i).padStart(2, "0")).map(h => `<option ${h === hh ? "selected" : ""}>${h}</option>`).join("")}</select>:<select id="rm-m" aria-label="Reminder minutes">${mins.map(x => `<option ${x === mm ? "selected" : ""}>${x}</option>`).join("")}</select></span>
+        <label class="switch"><input type="checkbox" id="rm-on" ${m.remind_time ? "checked" : ""} aria-label="Evening reminder"><span></span></label></div>`; })()}</div>
+    <div class="card" style="margin-top:10px"><div class="label" style="margin-left:0">🔁 Repeating entries</div><div id="rec-list">${recurringList(m.recurring || [])}</div>
+      <div class="muted small" style="margin-top:6px">Add one with <b>Repeat</b> on the Add screen, or the 🔁 button under an entry in the chat.</div></div>
     <div class="section-title">Settings</div>
     <div class="card">
       <label class="label" for="tz" style="margin-left:0">Timezone (for report times and dates)</label>
@@ -2059,6 +2077,18 @@ function renderMore() {
     } catch (e) { toast(e.message); }
   };
   $$("#reports select, #reports input", el).forEach(i => i.onchange = () => saveReports(i.dataset.h || i.dataset.m || i.dataset.on));
+  $$("#remind select, #remind input", el).forEach(i => i.onchange = async () => {
+    const at = $("#rm-on", el).checked ? `${$("#rm-h", el).value}:${$("#rm-m", el).value}` : "";
+    try { const res = await api("/api/settings", {method: "POST", body: {remind_time: at}}); m.remind_time = res.remind_time; haptic("success");
+          toast(at ? `Reminder at ${at} on days with nothing logged` : "Reminder off"); }
+    catch (e) { toast(e.message); }
+  });
+  const bindRec = () => $$("#rec-list [data-stop]", el).forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { const res = await api(`/api/recurring/${b.dataset.stop}`, {method: "DELETE"}); m.recurring = res.recurring; $("#rec-list", el).innerHTML = recurringList(m.recurring); bindRec(); haptic("success"); toast("Stopped repeating"); }
+    catch (e) { toast(e.message); b.disabled = false; }
+  });
+  bindRec();
   $("#set-cats", el).onclick = () => openCategories("expense");
   $$("#theme-seg button", el).forEach(b => b.onclick = () => {
     store.set("theme", b.dataset.th); applyTheme(); haptic("light");

@@ -36,6 +36,8 @@ class User(Base):
     language: Mapped[str] = mapped_column(String(8), default="en")
     default_account_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     ingest_token: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    # evening nudge on days with nothing logged ("" = off); on Sundays it also asks to check balances
+    remind_time: Mapped[str] = mapped_column(String(5), default="21:00")
     # read-only data feed for Power BI / Excel (Get data > Web); /powerbi new replaces it
     data_token: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -276,3 +278,30 @@ class AuditLog(Base):
     detail: Mapped[str] = mapped_column(String(255), default="")
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class RecurringRule(Base):
+    """An entry that repeats (rent, phone, subscriptions, salary): logged automatically when due."""
+    __tablename__ = "recurring_rules"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    kind: Mapped[str] = mapped_column(String(10))  # income | expense
+    amount: Mapped[Decimal] = mapped_column(Money)  # positive
+    currency: Mapped[str] = mapped_column(String(3))
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"), nullable=True)
+    note: Mapped[str] = mapped_column(String(255), default="")
+    every: Mapped[str] = mapped_column(String(6), default="month")  # month | week
+    day: Mapped[int] = mapped_column(Integer, default=1)  # day of month 1-31, or weekday 0=Mon..6=Sun
+    next_on: Mapped[date] = mapped_column(Date)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class DayMark(Base):
+    """A day the user confirmed as complete with nothing (more) to log, e.g. 'No spending today'."""
+    __tablename__ = "day_marks"
+    __table_args__ = (UniqueConstraint("user_id", "day"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    day: Mapped[date] = mapped_column(Date)

@@ -23,7 +23,8 @@ async def _run(user_id: int, kind: str):
     from datetime import timedelta
 
     from . import services as sv
-    from .bot import send_backup, send_report, statement_text
+    from . import collect
+    from .bot import send_backup, send_balance_check, send_reminder, send_report, statement_text
     async with db.session() as s:
         user = await s.get(User, user_id)
         if user is None:
@@ -31,6 +32,14 @@ async def _run(user_id: int, kind: str):
         try:
             if kind == "snapshot":
                 await sv.take_snapshot(s, user)
+            elif kind == "repeat":
+                made = await collect.run_due(s, user)
+                if made:
+                    await _bot.send_message(user.telegram_id, _repeat_text(made))
+            elif kind == "remind":
+                await send_reminder(_bot, s, user)
+                if sv.local_today(user).weekday() == 6:  # Sunday: weekly balance check
+                    await send_balance_check(_bot, s, user)
             else:
                 await send_report(_bot, s, user, kind)
                 if kind == "monthly":
@@ -45,6 +54,12 @@ async def _run(user_id: int, kind: str):
             log.exception("%s for user %s failed", kind, user_id)
 
 
+def _repeat_text(made) -> str:
+    from .bot import tx_line
+    return "🔁 <b>Repeating entries logged:</b>\n" + "\n".join(tx_line(t) for t in made) + \
+        "\n<i>Wrong? /history to edit, /repeat to stop one.</i>"
+
+
 def schedule_user(user: User, rows: list[ReportSchedule] | None = None):
     """(Re)create this user's report jobs. Called at startup and when settings change."""
     import asyncio
@@ -53,7 +68,7 @@ def schedule_user(user: User, rows: list[ReportSchedule] | None = None):
         async with db.session() as s:
             sched = rows or list((await s.execute(select(ReportSchedule).where(
                 ReportSchedule.user_id == user.id))).scalars())
-        for kind in CRON:
+        for kind in [*CRON, "remind"]:
             job_id = f"{user.id}:{kind}"
             if scheduler.get_job(job_id):
                 scheduler.remove_job(job_id)
@@ -61,6 +76,16 @@ def schedule_user(user: User, rows: list[ReportSchedule] | None = None):
         scheduler.add_job(_run, CronTrigger(hour=23, minute=55, timezone=user.timezone),
                           args=[user.id, "snapshot"], id=f"{user.id}:snapshot", replace_existing=True,
                           misfire_grace_time=6 * 3600)
+        # Repeating entries (rent, salary...) are logged each morning; missed days are caught up
+        scheduler.add_job(_run, CronTrigger(hour=7, minute=0, timezone=user.timezone),
+                          args=[user.id, "repeat"], id=f"{user.id}:repeat", replace_existing=True,
+                          misfire_grace_time=12 * 3600)
+        remind = getattr(user, "remind_time", "") or ""
+        if remind:
+            hh, mm = map(int, remind.split(":"))
+            scheduler.add_job(_run, CronTrigger(hour=hh, minute=mm, timezone=user.timezone),
+                              args=[user.id, "remind"], id=f"{user.id}:remind", replace_existing=True,
+                              misfire_grace_time=3600)
         for r in sched:
             if not r.enabled:
                 continue
@@ -85,6 +110,7 @@ async def start(bot: Bot):
             schedule_user(u, rows)
     log.info("Scheduled reports for %d users", len(users))
     asyncio.get_running_loop().create_task(_ensure_today_snapshots())
+    asyncio.get_running_loop().create_task(_catch_up_repeats())
     from .config import get_settings
     st = get_settings()
     if st.keep_awake and st.render_external_url:
@@ -123,3 +149,18 @@ async def _ensure_today_snapshots():
             except Exception:
                 await s.rollback()
                 log.exception("startup snapshot for user %s failed", u.id)
+
+
+async def _catch_up_repeats():
+    """Log repeating entries that came due while the server was down."""
+    from . import collect
+    async with db.session() as s:
+        for u in list((await s.execute(select(User))).scalars()):
+            try:
+                made = await collect.run_due(s, u)
+                await s.commit()
+                if made and _bot:
+                    await _bot.send_message(u.telegram_id, _repeat_text(made))
+            except Exception:
+                await s.rollback()
+                log.exception("repeating entries for user %s failed", u.id)

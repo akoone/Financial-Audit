@@ -345,6 +345,8 @@ async def delete_account(s: AsyncSession, user: User, acc: Account) -> int:
         if await s.get(Transaction, t.id) is not None and await delete_transaction(s, user, t.id):
             n += 1
     await s.execute(delete(AssetValuation).where(AssetValuation.account_id == acc.id))
+    from .models import RecurringRule
+    await s.execute(delete(RecurringRule).where(RecurringRule.account_id == acc.id))
     await audit(s, user, "account_deleted", detail=f"{acc.name}: {n} entries")
     if user.default_account_id == acc.id:
         user.default_account_id = None
