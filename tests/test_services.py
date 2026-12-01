@@ -93,8 +93,35 @@ async def test_report_without_ai(s):
         await sv.add_transaction(s, u, card, "expense", Decimal(amt), category=cat, note=what,
                                  on=date.today())  # same day: always inside this week and month
     rep = await build_report(s, u, "week", with_ai=False)
-    assert "Weekly report" in rep.text and "Groceries" in rep.text
-    rep = await build_report(s, u, "month", with_ai=False)
+    assert "WEEKLY FINANCIAL REPORT" in rep.text and "Groceries" in rep.text
+    assert "Key figures" in rep.text and "<pre>" in rep.text
+    # mid-month day, so the month report covers today (on the 1st it covers the month before)
+    rep = await build_report(s, u, "month", today=date.today() if date.today().day > 1 else date.today() + timedelta(days=1),
+                             with_ai=False)
     assert rep.chart and rep.chart[:4] == b"\x89PNG"
+    assert "Balance sheet" in rep.text
+    rep = await build_report(s, u, "day", with_ai=False)
+    assert "DAILY FINANCIAL REPORT" in rep.text and rep.chart[:4] == b"\x89PNG"
     csv_bytes = await sv.export_csv(s, u)
     assert b"groceries" in csv_bytes
+
+
+async def test_report_compares_like_for_like(s):
+    """Mid-month, the previous month is cut to the same number of days; on the 1st the full month is used."""
+    u = await setup(s)
+    card = await sv.find_account(s, u, "Card")
+    cat, _ = await sv.guess_category(s, u, "groceries", "expense")
+    await sv.add_transaction(s, u, card, "expense", Decimal(100), category=cat, note="groceries", on=date(2026, 10, 5))
+    await sv.add_transaction(s, u, card, "expense", Decimal(900), category=cat, note="groceries", on=date(2026, 10, 25))
+    await sv.add_transaction(s, u, card, "expense", Decimal(150), category=cat, note="groceries", on=date(2026, 11, 6))
+    rep = await build_report(s, u, "month", today=date(2026, 11, 10), with_ai=False)
+    assert "+50%" in rep.text  # 150 vs 100 (1–10 Oct), not vs the whole of October
+    rep = await build_report(s, u, "month", today=date(2026, 11, 1), with_ai=False)
+    assert "October 2026" in rep.text and "1,000" in rep.text
+
+
+def test_split_message_keeps_sections_whole():
+    from app.bot import split_message
+    text = "\n\n".join(f"<pre>{'x' * 900}</pre>" for _ in range(6))
+    parts = split_message(text)
+    assert len(parts) == 2 and all(p.count("<pre>") == p.count("</pre>") for p in parts)

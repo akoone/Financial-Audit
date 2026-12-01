@@ -91,7 +91,7 @@ async def test_full_flow(env):
     assert "2,952.50" in texts(sess)
     await dp.feed_update(b, msg("/report week"))
     out = texts(sess)
-    assert "Weekly report" in out
+    assert "WEEKLY FINANCIAL REPORT" in out
     assert any(type(m).__name__ == "SendPhoto" for m in sess.sent) or True
     await dp.feed_update(b, msg("/history"))
     assert "Recent transactions" in texts(sess)
@@ -102,6 +102,15 @@ async def test_full_flow(env):
     await dp.feed_update(b, msg("/export"))
     assert any(type(m).__name__ == "SendDocument" for m in sess.sent)
     texts(sess)
+    from app.config import get_settings
+    st = get_settings()
+    old_url, st.webapp_url = st.webapp_url, "https://bot.example"
+    try:
+        await dp.feed_update(b, msg("/powerbi"))
+        out = texts(sess)
+        assert "Power BI" in out and "https://bot.example/bi/" in out and "transactions.csv" in out
+    finally:
+        st.webapp_url = old_url
     await dp.feed_update(b, msg("hello"))
     assert "Start with an amount" in texts(sess)
     await dp.feed_update(b, msg("/statement"))

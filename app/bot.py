@@ -51,6 +51,7 @@ HELP = """<b>How to log money</b>
 /accounts, /addaccount, /value, /default – manage accounts
 /reports – automatic report times
 /export – CSV of all transactions
+/powerbi – live data links for Power BI / Excel
 /statement – month-end statement (opening vs closing)
 /backup – full backup file · /edits – change history
 /connect – automatic bank alerts from your phone
@@ -356,9 +357,29 @@ async def send_report(bot: Bot, s, user: User, kind: str, chat_id: int | None = 
         await bot.send_photo(chat_id, BufferedInputFile(rep.chart, "report.png"))
     if rep.work_chart:
         await bot.send_photo(chat_id, BufferedInputFile(rep.work_chart, "work.png"))
-    for i in range(0, len(rep.text), 4000):
-        chunk = rep.text[i:i + 4000]
-        await bot.send_message(chat_id, chunk, reply_markup=markup if i + 4000 >= len(rep.text) else None)
+    chunks = split_message(rep.text)
+    for i, chunk in enumerate(chunks):
+        await bot.send_message(chat_id, chunk, reply_markup=markup if i == len(chunks) - 1 else None)
+
+
+def split_message(text: str, limit: int = 4000) -> list[str]:
+    """Split at blank lines so a section (and its <pre> table) never breaks across two messages."""
+    out, cur = [], ""
+    for block in text.split("\n\n"):
+        while len(block) > limit:  # one huge block: hard cut (rare, e.g. a very long AI paragraph)
+            if cur:
+                out.append(cur)
+                cur = ""
+            out.append(block[:limit])
+            block = block[limit:]
+        if cur and len(cur) + 2 + len(block) > limit:
+            out.append(cur)
+            cur = block
+        else:
+            cur = f"{cur}\n\n{block}" if cur else block
+    if cur:
+        out.append(cur)
+    return out or [""]
 
 
 @router.message(Command("report"))
@@ -560,6 +581,32 @@ async def cb_setdate(cb: CallbackQuery, s, user):
     await s.flush()
     await cb.message.edit_text(tx_line(t), reply_markup=tx_kb(t))
     await cb.answer("Date changed")
+
+
+# ---------- Power BI / Excel data feed ----------
+
+@router.message(Command("powerbi"))
+async def powerbi_cmd(msg: Message, command: CommandObject, s, user):
+    if not await require_user(msg, user):
+        return
+    from . import powerbi
+    url = get_settings().public_url
+    if not url:
+        await msg.answer("The Power BI link needs the bot's web address (WEBAPP_URL in .env). "
+                         "Until then, use /export for a CSV file.")
+        return
+    new = (command.args or "").strip().lower() == "new"
+    token = await powerbi.ensure_token(s, user, new=new)
+    lines = ["<b>📈 Power BI / Excel data links</b>" + (" (new links, the old ones no longer work)" if new else ""),
+             "Read-only, your data only. Each link is one table:", ""]
+    for name, link in powerbi.links(url, token).items():
+        lines.append(f"<b>{name}</b> – {html.escape(powerbi.TABLES[name])}\n<code>{link}</code>")
+    lines += ["", "<b>Power BI Desktop</b>: Home → Get data → Web → paste a link → OK → Load. "
+                  "Repeat for each table you want. Refresh pulls the latest data.",
+              "<b>Excel</b>: Data → From Web → paste a link.",
+              "<b>Google Sheets</b>: <code>=IMPORTDATA(\"link\")</code>",
+              "", "Keep these links private. If one leaks: <code>/powerbi new</code> replaces them all."]
+    await msg.answer("\n".join(lines))
 
 
 # ---------- bank alerts from phone ----------

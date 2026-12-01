@@ -16,7 +16,8 @@ It works for anyone who opens it. Every Telegram user gets their own separate da
 | Bank alerts | Forward a bank SMS or notification text, or have your phone send it automatically (`/connect`) |
 | Bank statements | Send a CSV or PDF statement, with the account name as the caption. Duplicates are skipped |
 | No double counting | A receipt and a bank alert for the same purchase are matched and counted once |
-| Reports | Sent automatically every day, every Sunday and on the 1st of the month, or on demand with `/report week`. You choose the send times (24-hour) in the app. Every report has a line chart of the month so far (vs last month) and a pie chart by category. The monthly report adds bar charts comparing the month with the previous one. AI summary and suggestions when an AI key is set |
+| Reports | Sent automatically every day, every Sunday and on the 1st of the month, or on demand with `/report week`. You choose the send times (24-hour) in the app. Each report is laid out like a company financial report: a Power BI-style dashboard image (title bar with filter chips, KPI cards with change vs the previous period, cumulative spending line, category donut, clustered bars, daily columns and an income-statement matrix) and a text statement with numbered sections and aligned tables: key figures, highlights, spending by category, largest expenses, balance sheet (monthly), work, and analyst commentary from the AI when an AI key is set. Comparisons are like for like: mid-period, the previous period is cut to the same number of days. Samples: `screenshots/report-*.png` |
+| Power BI / Excel | `/powerbi` (or More → Power BI / Excel live links in the app) gives private, read-only CSV links to your data: transactions, monthly totals, categories, accounts, net worth history and work days. Power BI loads them with Get data → Web and refreshes them; Excel and Google Sheets work too. `/powerbi new` replaces the links. See [POWERBI.md](POWERBI.md) |
 | Mini App | The **Open app** button next to the message box (or `/app`) opens a full app inside Telegram. It has an overview with charts, quick add with receipt scan and camera, searchable history with edit and delete, accounts with real-balance corrections, month statements, backups and settings. Swipe left on a row for **Edit**, **Archive** (accounts, work days, notes) and **Delete**. It also has Day / Night / Auto themes and can be added to the home screen |
 | Overview | Tap **Expense**, **Income** or **Net worth** to switch what it shows. Pick Day, Week, Month, Year or any **Dates** range (e.g. Nov 1 – Nov 10). An "Other money moves" card shows transfers, balance corrections and debts. A random one of the 99 Names of Allah (Arabic with Uzbek meaning) sits at the top; tap it for another |
 | Categories | Create, rename, re-emoji and delete categories in the app. Entries of a deleted category move to another one and are never lost |
@@ -87,8 +88,9 @@ app/
   categories.py  default categories and keywords
   importers.py   bank alert saving with de-duplication, CSV/PDF statement import
   ai.py          Claude API: receipts, alerts, statements, categories, insights, questions
+  powerbi.py     read-only CSV data feed for Power BI / Excel (/bi/<token>/<table>.csv)
   reports.py     report text (money and work) + AI advice
-  charts.py      report chart images: month-so-far line, pie, monthly bars, work chart
+  charts.py      Power BI-style dashboard images for reports and the work summary
   ocr.py         free receipt reading: OCR.space, then Tesseract
   scheduler.py   per-user report times in their timezone
   webapp.py      Mini App API (Telegram initData verified), /ingest bank alerts, Telegram webhook

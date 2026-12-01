@@ -1,201 +1,523 @@
-"""Chart images for report messages (the interactive version lives in the Mini App)."""
+"""Report images laid out like a Power BI dashboard: a report canvas with a title bar and
+slicer chips, KPI cards, and white visual tiles (line, donut, clustered bars, columns, matrix).
+The interactive version lives in the Mini App."""
 from __future__ import annotations
 
 import io
-from datetime import timedelta
+from datetime import date
 from itertools import accumulate
 
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.ticker import FuncFormatter  # noqa: E402
+from matplotlib import font_manager  # noqa: E402
+from matplotlib.patches import FancyBboxPatch, Rectangle  # noqa: E402
+from matplotlib.ticker import FuncFormatter, MaxNLocator  # noqa: E402
 
-PALETTE = ["#2a78d6", "#e8743b", "#19a979", "#ed4a7b", "#945ecf", "#13a4b4", "#d6a419",
-           "#6c8893", "#ee6868", "#525df4", "#bf399e", "#888888"]
-SPEND, INCOME, PREV = "#2a78d6", "#19a979", "#9a9a9a"
+# ---------- design tokens (Power BI default theme) ----------
+CANVAS = "#f3f2f1"      # report page background
+CARD = "#ffffff"        # visual background
+BORDER = "#e1dfdd"
+SHADOW = "#d6d4d2"
+INK = "#252423"         # titles and values
+MUTED = "#605e5c"       # labels, axis ticks
+GRID = "#edebe9"
+BRAND = "#118dff"       # current period
+PREV_C = "#12239e"      # previous period
+GOOD, BAD = "#1aab40", "#d64554"
+PALETTE = ["#118dff", "#12239e", "#e66c37", "#6b007b", "#e044a7", "#744ec2", "#d9b300", "#d64550",
+           "#197278", "#1aab40"]
 
+W = 13.33        # canvas width, inches (16:9 like a Power BI page)
+DPI = 150        # 2000 px wide
+M = 0.22         # outer margin
+G = 0.16         # gap between visuals
+
+
+def _pick_font() -> str:
+    have = {f.name for f in font_manager.fontManager.ttflist}
+    for name in ("Segoe UI", "Inter", "Helvetica Neue", "Arial", "Liberation Sans"):
+        if name in have:
+            return name
+    return "DejaVu Sans"
+
+
+plt.rcParams.update({
+    "font.family": _pick_font(),
+    "font.size": 9,
+    "axes.edgecolor": BORDER,
+    "axes.labelcolor": MUTED,
+    "xtick.color": MUTED,
+    "ytick.color": MUTED,
+    "axes.unicode_minus": True,
+})
+
+
+# ---------- number formatting ----------
 
 def _short(v: float) -> str:
+    """Axis / label style: 1.2M, 640k, 85."""
     a = abs(v)
     for div, suf in ((1e9, "B"), (1e6, "M"), (1e3, "k")):
         if a >= div:
             return f"{v / div:.1f}".rstrip("0").rstrip(".") + suf
-    return f"{v:,.0f}"
+    return f"{v:,.0f}" if a >= 100 or v == int(v) else f"{v:,.2f}"
 
 
-def _clean(ax):
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: _short(v)))
-    ax.grid(axis="y", color="#e6e6e6", lw=0.8)
-    ax.set_axisbelow(True)
-
-
-def _line(ax, mtd: dict, prev_mtd: dict | None, prev_label: str):
-    """Running totals from the 1st of the month to the report day."""
-    days = list(mtd["daily"].keys())
-    x = [d.day for d in days]
-    spent = list(accumulate(float(v) for v in mtd["daily"].values()))
-    earned = list(accumulate(float(v) for v in mtd["daily_income"].values()))
-    ax.plot(x, spent, color=SPEND, lw=2.4, marker="o", ms=3.5, label="Spent")
-    ax.fill_between(x, spent, color=SPEND, alpha=0.08)
-    if any(earned):
-        ax.plot(x, earned, color=INCOME, lw=2, marker="o", ms=3, label="Income")
-    if prev_mtd:
-        px = [d.day for d in prev_mtd["daily"]]
-        pspent = list(accumulate(float(v) for v in prev_mtd["daily"].values()))
-        ax.plot(px, pspent, color=PREV, lw=1.6, ls="--", label=f"Spent in {prev_label}")
-    for series, color in ((spent, SPEND), (earned, INCOME)):
-        if series and series[-1]:
-            ax.annotate(_short(series[-1]), (x[-1], series[-1]), xytext=(6, 0), textcoords="offset points",
-                        color=color, fontsize=9, weight="bold", va="center")
-    ax.set_xlim(0.5, max(x[-1] + 1.5, 7))
-    step = 1 if len(x) <= 10 else 2 if len(x) <= 20 else 3
-    ax.set_xticks(x[::step])
-    ax.set_xticklabels([d.strftime("%d %b") if i == 0 else f"{d.day}" for i, d in enumerate(days)][::step], fontsize=8)
-    _clean(ax)
-    ax.legend(frameon=False, fontsize=9, loc="upper left")
-    whole = (days[-1] + timedelta(days=1)).day == 1
-    ax.set_title(f"{days[0]:%B}{'' if whole else ' so far'}, running total ({mtd['currency']})", fontsize=11, loc="left")
-
-
-def _pie(ax, st: dict, what: str):
-    items = list(st["by_category"].items())
-    if not items:
-        ax.axis("off")
-        ax.text(0.5, 0.5, f"No spending {what}", ha="center", va="center", fontsize=11, color="#777777")
-        return
-    if len(items) > 7:
-        items = items[:7] + [("All the rest", sum(v for _, v in items[7:]))]
-    labels = [k for k, _ in items]
-    values = [float(v) for _, v in items]
-    total = sum(values)
-    wedges, _texts, autotexts = ax.pie(
-        values, colors=PALETTE[:len(values)], startangle=90, counterclock=False,
-        autopct=lambda p: f"{p:.0f}%" if p >= 6 else "", pctdistance=0.68,
-        wedgeprops={"edgecolor": "white", "linewidth": 1.5})
-    for t in autotexts:
-        t.set_color("white"); t.set_fontsize(9); t.set_weight("bold")
-    ax.legend(wedges, [f"{l}  {_short(v)}" for l, v in zip(labels, values)],
-              loc="center left", bbox_to_anchor=(0.98, 0.5), frameon=False, fontsize=9)
-    ax.set_title(f"Spending by category {what}: {total:,.0f} {st['currency']}", fontsize=11, loc="left")
-
-
-def _bars_totals(ax, cur: dict, prev: dict, cur_label: str, prev_label: str):
-    groups = ["Income", "Spent", "Saved"]
-    a = [float(cur["income"]), float(cur["expense"]), float(cur["net"])]
-    b = [float(prev["income"]), float(prev["expense"]), float(prev["net"])]
-    xs = range(len(groups)); w = 0.38
-    bp = ax.bar([i - w / 2 for i in xs], b, w, color="#c9c9c9", label=prev_label)
-    bc = ax.bar([i + w / 2 for i in xs], a, w, color=[INCOME, SPEND, "#945ecf"], label=cur_label)
-    for bars in (bp, bc):
-        for r in bars:
-            h = r.get_height()
-            ax.annotate(_short(h), (r.get_x() + r.get_width() / 2, h), xytext=(0, 2 if h >= 0 else -10),
-                        textcoords="offset points", ha="center", fontsize=8)
-    ax.axhline(0, color="#999999", lw=0.8)
-    ax.set_xticks(list(xs)); ax.set_xticklabels(groups, fontsize=9)
-    _clean(ax)
-    ax.legend(handles=[bp, bc[1]], labels=[prev_label, cur_label], frameon=False, fontsize=9)
-    ax.set_title(f"{cur_label} vs {prev_label}", fontsize=11, loc="left")
-
-
-def _bars_categories(ax, cur: dict, prev: dict, cur_label: str, prev_label: str):
-    names = list(dict.fromkeys(list(cur["by_category"])[:7] + list(prev["by_category"])[:3]))[:8]
-    if not names:
-        ax.axis("off")
-        return
-    a = [float(cur["by_category"].get(n, 0)) for n in names]
-    b = [float(prev["by_category"].get(n, 0)) for n in names]
-    ys = range(len(names)); h = 0.38
-    ax.barh([i + h / 2 for i in ys], b, h, color="#c9c9c9", label=prev_label)
-    ax.barh([i - h / 2 for i in ys], a, h, color=SPEND, label=cur_label)
-    for i, (va, vb) in enumerate(zip(a, b)):
-        ax.text(va, i - h / 2, f" {_short(va)}", va="center", fontsize=8, color=SPEND)
-        ax.text(vb, i + h / 2, f" {_short(vb)}", va="center", fontsize=8, color="#777777")
-    ax.set_yticks(list(ys)); ax.set_yticklabels(names, fontsize=9)
-    ax.invert_yaxis()
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: _short(v)))
-    ax.grid(axis="x", color="#e6e6e6", lw=0.8); ax.set_axisbelow(True)
-    ax.set_xlim(0, max(a + b) * 1.18 or 1)
-    ax.legend(frameon=False, fontsize=9, loc="lower right")
-    ax.set_title(f"Spending by category: {cur_label} vs {prev_label}", fontsize=11, loc="left")
-
-
-def work_chart(w: dict, title: str) -> bytes | None:
-    """Hours worked per day (bars, paid vs waiting not split) + share of hours by person (pie)."""
-    days = list(w["daily"].keys())
-    by_pay = any(w.get("daily_pay", {}).values())  # paid by the day: show money, otherwise hours
-    hours = [float(w["daily_pay"][d]) for d in days] if by_pay else [m / 60 for m in w["daily"].values()]
-    people = [c for c in w["by_client"] if c["minutes"] or c["days"] or c.get("earned")]
-    fig = plt.figure(figsize=(10, 7.6), dpi=130)
-    gs = fig.add_gridspec(2, 1, height_ratios=[1, 1], hspace=0.42, top=0.9, bottom=0.04)
-    ax = fig.add_subplot(gs[0])
-    ax.bar(range(len(days)), hours, color=SPEND, width=0.7)
-    for i, h in enumerate(hours):
-        if h:
-            ax.text(i, h, _short(h) if by_pay else f"{h:.1f}".rstrip("0").rstrip("."), ha="center", va="bottom", fontsize=8)
-    step = 1 if len(days) <= 10 else 2 if len(days) <= 20 else 3
-    ax.set_xticks(range(0, len(days), step))
-    ax.set_xticklabels([d.strftime("%a %d") if len(days) <= 7 else str(d.day) for d in days][::step], fontsize=8)
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.grid(axis="y", color="#e6e6e6", lw=0.8); ax.set_axisbelow(True)
-    h, m = divmod(w["minutes"], 60)
-    if by_pay:
-        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: _short(v)))
-        ax.set_title(f"Earned per day: {float(w['earned']):,.0f} in {w['days']} day{'s' if w['days'] != 1 else ''}", fontsize=11, loc="left")
+def _headline(v: float) -> str:
+    """KPI tile style: full figure below ten million, then 10.16M."""
+    a = abs(v)
+    if a >= 1e9:
+        s = f"{a / 1e9:.2f}B"
+    elif a >= 1e7:
+        s = f"{a / 1e6:.2f}M"
+    elif a >= 100 or a == int(a):
+        s = f"{a:,.0f}"
     else:
-        ax.set_title(f"Hours worked per day: {h}h {m:02d}m in {w['days']} days", fontsize=11, loc="left")
-    ax2 = fig.add_subplot(gs[1])
-    vals = [float(c.get("earned") or 0) for c in people] if by_pay else [c["minutes"] / 60 or c["days"] for c in people]
-    if len(people) > 1 or (people and people[0]["client"]):
-        wedges, _t, auto = ax2.pie(vals, colors=PALETTE[:len(vals)], startangle=90, counterclock=False,
-                                   autopct=lambda p: f"{p:.0f}%" if p >= 6 else "", pctdistance=0.68,
-                                   wedgeprops={"edgecolor": "white", "linewidth": 1.5})
-        for t in auto:
-            t.set_color("white"); t.set_fontsize(9); t.set_weight("bold")
-        ax2.legend(wedges, [f"{c['client'] or 'No person'}  {c['days']}d · " + (_short(float(c['earned'])) if by_pay else f"{c['minutes'] // 60}h")
-                            for c in people],
-                   loc="center left", bbox_to_anchor=(0.98, 0.5), frameon=False, fontsize=9)
-        ax2.set_title("Earned by person" if by_pay else "Hours by person", fontsize=11, loc="left")
-    else:
-        ax2.axis("off")
-        ax2.text(0.5, 0.5, f"⏳ {w['waiting_days']} days waiting for pay   ·   💰 {w['paid_days']} days paid",
-                 ha="center", va="center", fontsize=12)
-    fig.suptitle(title, fontsize=13, weight="bold", y=0.985)
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", bbox_inches="tight", facecolor="white")
-    plt.close(fig)
-    return buf.getvalue()
+        s = f"{a:,.2f}"
+    return ("−" if v < 0 else "") + s
 
 
-def report_chart(st: dict, title: str, mtd: dict | None = None, prev_mtd: dict | None = None,
-                 compare: tuple[dict, dict, str, str] | None = None, what: str = "") -> bytes | None:
-    """Line chart (1st of the month to the report day) + pie of the period's spending;
-    for the monthly report also bar charts against the previous month. None if there's nothing to draw."""
-    mtd = mtd or st
-    has_month = mtd["expense"] or mtd["income"]
-    if not (st["by_category"] or has_month):
+def pct_change(cur: float, prev: float) -> float | None:
+    if not prev:
         return None
-    if not st["by_category"] and mtd is not st and mtd["by_category"]:
-        st, what = mtd, f"in {next(iter(mtd['daily'])):%B} so far"  # nothing spent in the period: show the month instead
-    prev_label = compare[3] if compare else (f"{next(iter(prev_mtd['daily'])):%B}" if prev_mtd else "")
-    if compare:
-        fig = plt.figure(figsize=(10, 13.5), dpi=130)
-        gs = fig.add_gridspec(3, 2, height_ratios=[1.05, 1, 1.05], hspace=0.42, wspace=0.75, top=0.95, bottom=0.04)
-        _line(fig.add_subplot(gs[0, :]), mtd, prev_mtd, prev_label)
-        _pie(fig.add_subplot(gs[1, 0]), st, what)
-        cur, prev, cl, pl = compare
-        _bars_totals(fig.add_subplot(gs[1, 1]), cur, prev, cl, pl)
-        _bars_categories(fig.add_subplot(gs[2, :]), cur, prev, cl, pl)
+    return (cur - prev) / abs(prev) * 100
+
+
+def _pct(ch: float) -> str:
+    return f"{abs(ch):.1f}%" if abs(ch) < 10 else f"{abs(ch):.0f}%"
+
+
+def delta_text(cur: float, prev: float, *, higher_is_better: bool, vs: str,
+               points: bool = False, absolute: bool = False) -> tuple[str, str]:
+    """('▲ 12% vs Sep', color) for a KPI tile. absolute: show the change as an amount
+    (for figures that can be negative, like net savings or net worth)."""
+    if absolute:
+        ch = cur - prev
+        txt = _headline(abs(ch))
+    elif points:
+        if cur is None or prev is None:
+            return f"no comparison", MUTED
+        ch = cur - prev
+        txt = f"{abs(ch):.1f} pp"
     else:
-        fig = plt.figure(figsize=(10, 8.6), dpi=130)
-        gs = fig.add_gridspec(2, 1, height_ratios=[1, 1], hspace=0.38, top=0.92, bottom=0.04)
-        _line(fig.add_subplot(gs[0]), mtd, prev_mtd, prev_label)
-        _pie(fig.add_subplot(gs[1]), st, what)
-    fig.suptitle(title, fontsize=13, weight="bold", y=0.99 if compare else 0.985)
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", bbox_inches="tight", facecolor="white")
-    plt.close(fig)
-    return buf.getvalue()
+        ch = pct_change(cur, prev)
+        if ch is None:
+            return ("new vs " + vs) if cur else f"— vs {vs}", MUTED
+        txt = _pct(ch) if abs(ch) < 1000 else ">999%"
+    if abs(ch) < 0.05:
+        return f"■ flat vs {vs}", MUTED
+    up = ch > 0
+    color = GOOD if up == higher_is_better else BAD
+    return f"{'▲' if up else '▼'} {txt} vs {vs}", color
+
+
+# ---------- page layout ----------
+
+
+
+# ---------- canvas ----------
+
+class Canvas:
+    """A report page. Positions are in inches from the top-left corner, like a report editor."""
+
+    def __init__(self, height: float):
+        self.H = height
+        self.fig = plt.figure(figsize=(W, height), dpi=DPI, facecolor=CANVAS)
+
+    def _rect(self, x, y, w, h):
+        return [x / W, 1 - (y + h) / self.H, w / W, h / self.H]
+
+    def blank(self, x, y, w, h):
+        ax = self.fig.add_axes(self._rect(x, y, w, h))
+        ax.set_axis_off()
+        ax.set_xlim(0, 1)
+        ax.set_ylim(0, 1)
+        return ax
+
+    def card(self, x, y, w, h, title: str = "", subtitle: str = ""):
+        """White visual with a soft shadow and a title. Returns (blank axes over the card, inner rect)."""
+        sh = self.blank(x + 0.025, y + 0.035, w, h)
+        sh.add_patch(Rectangle((0, 0), 1, 1, color=SHADOW, alpha=0.55, transform=sh.transAxes, lw=0))
+        ax = self.blank(x, y, w, h)
+        ax.add_patch(Rectangle((0, 0), 1, 1, fc=CARD, ec=BORDER, lw=0.8, transform=ax.transAxes))
+        top = 0.12
+        if title:
+            ax.text(0.14 / w, 1 - 0.2 / h, title, fontsize=10.5, color=INK, weight="semibold", va="center")
+            top = 0.4
+            if subtitle:
+                ax.text(1 - 0.14 / w, 1 - 0.2 / h, subtitle, fontsize=8, color=MUTED, va="center", ha="right")
+        return ax, (x + 0.14, y + top, w - 0.28, h - top - 0.1)
+
+    def plot_axes(self, rect, left=0.45, bottom=0.35, right=0.05, top=0.05):
+        x, y, w, h = rect
+        ax = self.fig.add_axes(self._rect(x + left, y + top, w - left - right, h - top - bottom))
+        for side in ("top", "right", "left"):
+            ax.spines[side].set_visible(False)
+        ax.spines["bottom"].set_color("#c8c6c4")
+        ax.tick_params(axis="both", length=0, labelsize=8, pad=4)
+        ax.grid(axis="y", color=GRID, lw=0.8)
+        ax.set_axisbelow(True)
+        return ax
+
+    def png(self) -> bytes:
+        buf = io.BytesIO()
+        self.fig.savefig(buf, format="png", facecolor=CANVAS)
+        plt.close(self.fig)
+        return buf.getvalue()
+
+
+# ---------- visuals ----------
+
+def _title_bar(cv: Canvas, title: str, period: str, range_text: str, chips: list[tuple[str, str]]):
+    ax = cv.blank(0, 0, W, 0.86)
+    ax.add_patch(Rectangle((0, 0), 1, 1, color=CARD, transform=ax.transAxes, lw=0))
+    ax.add_patch(Rectangle((0, 0), 1, 0.035, color=BRAND, transform=ax.transAxes, lw=0))
+    ax.add_patch(Rectangle((M / W, 0.28), 0.06 / W, 0.5, color=BRAND, transform=ax.transAxes, lw=0))
+    x = (M + 0.18) / W
+    ax.text(x, 0.66, title, fontsize=17, weight="bold", color=INK, va="center")
+    ax.text(x, 0.33, f"{period}  ·  {range_text}", fontsize=9.5, color=MUTED, va="center")
+    # slicer chips on the right, like report filters
+    cx = W - M
+    for label, value in reversed(chips):
+        cw = max(1.25, 0.075 * max(len(value), len(label)) + 0.45)
+        cx -= cw
+        chip = cv.blank(cx, 0.17, cw, 0.52)
+        chip.text(0.07, 0.76, label, fontsize=7, color=MUTED, va="center")
+        chip.add_patch(Rectangle((0.0, 0.0), 1, 0.52, fc=CARD, ec="#8a8886", lw=0.8, transform=chip.transAxes))
+        chip.text(0.07, 0.26, value, fontsize=8.5, color=INK, va="center")
+        chip.text(0.93, 0.26, "⌄", fontsize=9, color=MUTED, va="center", ha="right")
+        cx -= 0.12
+
+
+def _kpi(cv: Canvas, x, y, w, h, t: dict):
+    ax, _ = cv.card(x, y, w, h)
+    ax.add_patch(Rectangle((0, 1 - 0.05 / h), 1, 0.05 / h, color=t.get("bar", BRAND), transform=ax.transAxes, lw=0))
+    size = 21 if len(t["value"]) <= 8 else 18 if len(t["value"]) <= 10 else 15
+    ax.text(0.5, 0.6, t["value"], fontsize=size, color=INK, ha="center", va="center", weight="semibold")
+    ax.text(0.5, 0.33, t["label"], fontsize=8.5, color=MUTED, ha="center", va="center")
+    d = t.get("delta")
+    if d:
+        ax.text(0.5, 0.14, d[0], fontsize=8, color=d[1], ha="center", va="center",
+                weight="semibold" if d[1] != MUTED else "normal")
+    elif t.get("note"):
+        ax.text(0.5, 0.14, t["note"], fontsize=8, color=MUTED, ha="center", va="center")
+
+
+def _day_ticks(ax, days: list[date]):
+    n = len(days)
+    if n <= 7:
+        ax.set_xticks(range(n))
+        ax.set_xticklabels([d.strftime("%a %d") for d in days])
+        return
+    if n <= 31:
+        step = 1 if n <= 10 else 2 if n <= 16 else 3 if n <= 24 else 4
+        idx = list(range(0, n, step))
+        ax.set_xticks(idx)
+        ax.set_xticklabels([days[i].strftime("%d %b") if j == 0 else str(days[i].day) for j, i in enumerate(idx)])
+        return
+    idx = [i for i, d in enumerate(days) if d.day == 1]
+    ax.set_xticks(idx)
+    ax.set_xticklabels([days[i].strftime("%b") for i in idx])
+
+
+def _legend(ax, handles, labels):
+    ax.legend(handles, labels, frameon=False, fontsize=8, loc="lower left", bbox_to_anchor=(0, 1.0), ncol=len(labels),
+              labelcolor=INK, borderaxespad=0.1, handlelength=1.6, columnspacing=1.4)
+
+
+def _line(cv: Canvas, rect, cur: dict, prev: dict | None, cur_label: str, prev_label: str):
+    ax = cv.plot_axes(rect, left=0.5, top=0.32, right=0.5)
+    days = list(cur["daily"].keys())
+    spent = list(accumulate(float(v) for v in cur["daily"].values()))
+    p = list(accumulate(float(v) for v in prev["daily"].values())) if prev else []
+    hs = []
+    hs += ax.plot(range(len(spent)), spent, color=BRAND, lw=2.4)
+    ax.fill_between(range(len(spent)), spent, color=BRAND, alpha=0.08, lw=0)
+    if p:
+        hs += ax.plot(range(len(p)), p, color=PREV_C, lw=1.6, ls=(0, (5, 3)))
+    ax.plot([len(spent) - 1], [spent[-1]], "o", ms=6, color=BRAND, mec="white", mew=1.5, zorder=5)
+    ax.annotate(_short(spent[-1]), (len(spent) - 1, spent[-1]), xytext=(7, 0), textcoords="offset points",
+                fontsize=9, color=INK, weight="bold", va="center")
+    if p and abs(p[-1] - spent[-1]) > max(p + spent) * 0.07:
+        ax.annotate(_short(p[-1]), (len(p) - 1, p[-1]), xytext=(7, 0), textcoords="offset points",
+                    fontsize=8.5, color=MUTED, va="center")
+    ax.set_xlim(-0.3, max(len(spent), len(p)) - 0.7)
+    ax.set_ylim(0, max(spent + p + [1]) * 1.12)
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: _short(v)))
+    ax.yaxis.set_major_locator(MaxNLocator(5))
+    _day_ticks(ax, days)
+    _legend(ax, hs, [cur_label] + ([prev_label] if p else []))
+
+
+def _donut(cv: Canvas, rect, by_cat: dict, total_label: str):
+    x, y, w, h = rect
+    items = list(by_cat.items())
+    if len(items) > 7:
+        items = items[:6] + [("Other", sum(v for _, v in items[6:]))]
+    vals = [float(v) for _, v in items]
+    total = sum(vals) or 1
+    d = min(h, w * 0.5)
+    ax = cv.fig.add_axes(cv._rect(x, y + (h - d) / 2, d, d))
+    ax.pie(vals, colors=PALETTE[:len(vals)], startangle=90, counterclock=False,
+           wedgeprops={"width": 0.36, "edgecolor": "white", "linewidth": 1.6})
+    ax.text(0, 0.1, _short(total), ha="center", va="center", fontsize=15, weight="semibold", color=INK)
+    ax.text(0, -0.17, total_label, ha="center", va="center", fontsize=7.5, color=MUTED)
+    lg = cv.blank(x + d + 0.12, y, w - d - 0.12, h)
+    n = len(items)
+    step = min(0.13, 0.92 / max(n, 1))
+    y0 = 0.5 + step * (n - 1) / 2
+    for i, ((name, v), col) in enumerate(zip(items, PALETTE)):
+        yy = y0 - i * step
+        lg.add_patch(Rectangle((0, yy - 0.025), 0.05, 0.05, color=col, transform=lg.transAxes, lw=0))
+        lg.text(0.09, yy, name if len(name) <= 14 else name[:13] + "…", fontsize=8.5, color=INK, va="center")
+        lg.text(1.0, yy, f"{float(v) / total * 100:.0f}%", fontsize=8.5, color=MUTED, va="center", ha="right")
+
+
+def _clustered_bars(cv: Canvas, rect, cur: dict, prev: dict | None, cur_label: str, prev_label: str, n=6):
+    names = list(cur["by_category"])[:n]
+    ax = cv.plot_axes(rect, left=1.0, bottom=0.12, top=0.32, right=0.45)
+    ax.grid(axis="y", visible=False)
+    ax.grid(axis="x", color=GRID, lw=0.8)
+    ax.spines["bottom"].set_visible(False)
+    a = [float(cur["by_category"][k]) for k in names]
+    b = [float(prev["by_category"].get(k, 0)) for k in names] if prev else []
+    hh = 0.38 if b else 0.6
+    hs = [ax.barh([i - (hh / 2 if b else 0) for i in range(len(a))], a, hh, color=BRAND)]
+    if b:
+        hs.append(ax.barh([i + hh / 2 for i in range(len(b))], b, hh, color=PREV_C))
+    for i, v in enumerate(a):
+        ax.text(v, i - (hh / 2 if b else 0), f" {_short(v)}", va="center", fontsize=7.5, color=INK)
+    ax.set_yticks(range(len(names)))
+    ax.set_yticklabels([k if len(k) <= 13 else k[:12] + "…" for k in names], fontsize=8.5, color=INK)
+    ax.set_ylim(max(len(a), 5) - 0.5, -0.6)  # thin bars even with one or two categories
+    ax.set_xlim(0, max(a + b + [1]) * 1.2)
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: _short(v)))
+    ax.xaxis.set_major_locator(MaxNLocator(4))
+    ax.tick_params(axis="x", labelsize=7.5)
+    _legend(ax, hs, [cur_label] + ([prev_label] if b else []))
+
+
+def _columns(cv: Canvas, rect, days: list[date], vals: list[float], prev_vals: list[float] | None,
+             cur_label: str, prev_label: str, fmt=None):
+    fmt = fmt or _short
+    ax = cv.plot_axes(rect, left=0.45, top=0.32 if prev_vals else 0.12)
+    n = len(days)
+    if prev_vals:
+        w = 0.38
+        hs = [ax.bar([i - w / 2 for i in range(n)], vals, w, color=BRAND),
+              ax.bar([i + w / 2 for i in range(len(prev_vals))], prev_vals, w, color=PREV_C)]
+        _legend(ax, hs, [cur_label, prev_label])
+    else:
+        ax.bar(range(n), vals, 0.66, color=BRAND)
+    if n <= 10:
+        for i, v in enumerate(vals):
+            if v:
+                ax.annotate(fmt(v), (i - (0.19 if prev_vals else 0), v), xytext=(0, 2), textcoords="offset points",
+                            ha="center", fontsize=7, color=INK)
+    avg = sum(vals) / n if n else 0
+    if avg and not prev_vals and n > 10:
+        ax.axhline(avg, color=MUTED, lw=0.9, ls=(0, (3, 2)))
+        ax.annotate(f"Avg {fmt(avg)}", (n - 0.5, avg), xytext=(0, 3), textcoords="offset points", ha="right",
+                    fontsize=7.5, color=MUTED)
+    ax.set_xlim(-0.6, n - 0.4)
+    ax.set_ylim(0, max(vals + (prev_vals or []) + [1]) * 1.18)
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: fmt(v)))
+    ax.yaxis.set_major_locator(MaxNLocator(4))
+    _day_ticks(ax, days)
+    ax.tick_params(axis="x", labelsize=7.5)
+
+
+def _matrix(cv: Canvas, rect, header: list[str], rows: list[list], colors: list[list] | None = None,
+            widths: list[float] | None = None, bold_last: bool = False):
+    """Power BI matrix: bold header with a rule, banded rows, numbers right-aligned."""
+    x, y, w, h = rect
+    ax = cv.blank(x, y, w, h)
+    n = len(rows)
+    rh = min(0.3, h / (n + 1))
+    widths = widths or [0.4] + [0.6 / (len(header) - 1)] * (len(header) - 1)
+    edges = [sum(widths[:i + 1]) for i in range(len(widths))]
+    hy = 1 - (rh / 2) / h
+    for j, t in enumerate(header):
+        ax.text(0.02 if j == 0 else edges[j] - 0.02, hy, t, fontsize=8.5, weight="semibold", color=INK,
+                ha="left" if j == 0 else "right", va="center")
+    ax.plot([0, 1], [1 - rh / h] * 2, color="#8a8886", lw=0.9)
+    for i, r in enumerate(rows):
+        top = 1 - rh * (i + 1) / h
+        yc = top - (rh / 2) / h
+        if i % 2 == 1:
+            ax.add_patch(Rectangle((0, top - rh / h), 1, rh / h, color="#f8f8f8", lw=0))
+        last = bold_last and i == n - 1
+        if last:
+            ax.plot([0, 1], [top] * 2, color="#c8c6c4", lw=0.8)
+        for j, v in enumerate(r):
+            col = (colors[i][j] if colors and colors[i][j] else INK)
+            ax.text(0.02 if j == 0 else edges[j] - 0.02, yc, str(v), fontsize=8.5, color=col,
+                    ha="left" if j == 0 else "right", va="center", weight="semibold" if last else "normal")
+
+
+def _chg(cur, prev, higher_is_better=True):
+    ch = pct_change(float(cur), float(prev))
+    if ch is None:
+        return ("new" if cur else "–"), MUTED
+    if abs(ch) < 0.05:
+        return "0%", MUTED
+    good = (ch > 0) == higher_is_better
+    return f"{'▲' if ch > 0 else '▼'} {_pct(ch)}", GOOD if good else BAD
+
+
+def _statement_matrix(cv, rect, cur, prev, cur_h, prev_h):
+    def rate(st):
+        return f"{st['savings_rate']:.1f}%" if st["savings_rate"] is not None else "–"
+    lines = [("Income", "income", True), ("Expenses", "expense", False), ("Net savings", "net", True)]
+    rows, colors = [], []
+    for label, key, hib in lines:
+        c, cc = _chg(cur[key], prev[key], hib) if key != "net" or (prev[key] > 0 and cur[key] > 0) else ("–", MUTED)
+        rows.append([label, _short(float(cur[key])), _short(float(prev[key])), c])
+        colors.append([None, None, MUTED, cc])
+    sr, psr = cur["savings_rate"], prev["savings_rate"]
+    if sr is not None and psr is not None:
+        d = sr - psr
+        c, cc = f"{'▲' if d > 0 else '▼'} {abs(d):.1f}pp", GOOD if d > 0 else BAD
+    else:
+        c, cc = "–", MUTED
+    rows.append(["Savings rate", rate(cur), rate(prev), c])
+    colors.append([None, None, MUTED, cc])
+    rows.append(["Transactions", str(cur["count"]), str(prev["count"]), _chg(cur["count"], prev["count"])[0]])
+    colors.append([None, None, MUTED, MUTED])
+    _matrix(cv, rect, ["", cur_h, prev_h, "Δ"], rows, colors, widths=[0.37, 0.22, 0.22, 0.19])
+
+
+# ---------- public ----------
+
+def report_chart(r: dict) -> bytes | None:
+    """Power BI-style dashboard image for a report. `r` comes from reports.build_report.
+    None when there is nothing to draw."""
+    cur, prev, trend, trend_prev = r["cur"], r["prev"], r["trend"], r.get("trend_prev")
+    if not (cur["count"] or trend["expense"] or trend["income"]):
+        return None
+    kind = r["kind"]
+    tiles = list(r["tiles"]) + [t for t in (r.get("balance") or []) if t["label"] in ("Net worth", "Total assets")]
+    H = 0.86 + G + 1.15 + G + 2.75 + G + 2.55 + M
+    cv = Canvas(H)
+    chips = [("Period", r["period"]), ("Compare to", r["prev_label"]), ("Currency", r["currency"])]
+    _title_bar(cv, r["title"].title(), r["period"], r["range"], chips)
+    inner = W - 2 * M
+    y = 0.86 + G
+    kw = (inner - G * (len(tiles) - 1)) / len(tiles)
+    for i, t in enumerate(tiles):
+        _kpi(cv, M + i * (kw + G), y, kw, 1.15, t)
+    y += 1.15 + G
+
+    # row 2: trend (2/3) + donut (1/3)
+    w3 = (inner - 2 * G) / 3
+    big = 2 * w3 + G
+    if kind == "week":
+        days = list(cur["daily"])
+        _, rect = cv.card(M, y, big, 2.75, "Spending by day", r["trend_caption"] or f"{r['cur_label']} vs {r['prev_label']}")
+        _columns(cv, rect, days, [float(v) for v in cur["daily"].values()],
+                 [float(v) for v in prev["daily"].values()][:len(days)], r["cur_label"], r["prev_label"])
+    else:
+        _, rect = cv.card(M, y, big, 2.75, "Cumulative spending", r["trend_caption"])
+        _line(cv, rect, trend, trend_prev, r["trend_label"], r["trend_prev_label"])
+    cat_src, cat_what = (cur, r["what"]) if cur["by_category"] else (trend, r["trend_label"].lower())
+    _, rect = cv.card(M + big + G, y, w3, 2.75, "Spending by category", cat_what)
+    if cat_src["by_category"]:
+        _donut(cv, rect, cat_src["by_category"], "total spent")
+    else:
+        cv.blank(*rect).text(0.5, 0.5, f"No spending {r['what']}", ha="center", va="center", color=MUTED)
+    y += 2.75 + G
+
+    # row 3: clustered bars · columns · matrix
+    _, rect = cv.card(M, y, w3, 2.55, "Top categories", f"vs {r['prev_short']}")
+    if cat_src["by_category"]:
+        _clustered_bars(cv, rect, cat_src, prev if cat_src is cur else None, r["cur_label"], r["prev_label"])
+    if kind == "day":
+        days = list(trend["daily"])
+        _, rect = cv.card(M + w3 + G, y, w3, 2.55, "Daily spending", r["trend_label"])
+        _columns(cv, rect, days, [float(v) for v in trend["daily"].values()], None, "", "")
+    elif kind == "week":
+        if not cur["income_by_category"] and cur["top"]:
+            _, rect = cv.card(M + w3 + G, y, w3, 2.55, "Largest expenses", r["cur_label"].lower())
+            _matrix(cv, rect, ["Date", "Item", "Amount"],
+                    [[d.strftime("%a %d"), (wh or "—")[:16], f"{float(a):,.0f}"] for a, wh, d in cur["top"][:5]],
+                    widths=[0.24, 0.46, 0.30])
+        else:
+            _, rect = cv.card(M + w3 + G, y, w3, 2.55, "Income by category", r["cur_label"].lower())
+            if cur["income_by_category"]:
+                _donut(cv, rect, cur["income_by_category"], "total income")
+            else:
+                cv.blank(*rect).text(0.5, 0.5, "No income this week", ha="center", va="center", color=MUTED)
+    else:
+        days = list(cur["daily"])
+        _, rect = cv.card(M + w3 + G, y, w3, 2.55, "Daily spending", r["trend_label"])
+        _columns(cv, rect, days, [float(v) for v in cur["daily"].values()], None, "", "")
+    _, rect = cv.card(M + 2 * (w3 + G), y, w3, 2.55, "Income statement", r["currency"])
+    _statement_matrix(cv, rect, cur, prev, {"day": "Today", "week": "This wk"}.get(kind, "Current"),
+                      {"day": "Yest.", "week": "Prev wk"}.get(kind, r["prev_short"]))
+    foot = cv.blank(M, H - M + 0.02, inner, M - 0.04)
+    foot.text(0, 0.5, r["footer"], fontsize=7, color=MUTED, va="center")
+    foot.text(1, 0.5, "Data: your bot records · interactive version: /dashboard", fontsize=7, color=MUTED,
+              va="center", ha="right")
+    return cv.png()
+
+
+def work_chart(w: dict, r: dict) -> bytes | None:
+    """Work dashboard: KPI cards, earnings (or hours) per day, share by person, matrix by person."""
+    days = list(w["daily"].keys())
+    by_pay = any(w.get("daily_pay", {}).values())
+    vals = [float(w["daily_pay"][d]) for d in days] if by_pay else [m / 60 for m in w["daily"].values()]
+    people = [c for c in w["by_client"] if c["minutes"] or c["days"] or c.get("earned")]
+    c = r["currency"]
+    rows_n = min(len(people), 6)
+    H = 0.86 + G + 1.15 + G + 2.6 + G + 0.62 + 0.3 * (rows_n + 1) + M
+    cv = Canvas(H)
+    _title_bar(cv, "Work Summary", r["period"], r["range"],
+               [("Period", r["period"]), ("Compare to", r.get("prev_label") or r["prev_short"]), ("Currency", c)])
+    inner = W - 2 * M
+    h, m = divmod(w["minutes"], 60)
+    pw = r.get("prev_work") or {}
+    tiles = [
+        {"label": "Days worked", "value": str(w["days"]),
+         "delta": delta_text(w["days"], pw.get("days", 0), higher_is_better=True, vs=r["prev_short"]) if pw else None},
+        {"label": "Hours worked", "value": f"{h}:{m:02d}",
+         "delta": delta_text(w["minutes"], pw.get("minutes", 0), higher_is_better=True, vs=r["prev_short"]) if pw else None},
+        {"label": "Earned", "value": _headline(float(w["earned"])), "bar": GOOD,
+         "delta": delta_text(float(w["earned"]), float(pw.get("earned", 0)), higher_is_better=True, vs=r["prev_short"]) if pw else None},
+        {"label": "Average per hour", "value": _headline(float(w["earned"]) * 60 / w["minutes"]) if w["minutes"] and w["earned"] else "–"},
+        {"label": "Received", "value": _headline(float(w["received_pay"])), "bar": GOOD,
+         "note": f"{w['paid_days']} day{'s' if w['paid_days'] != 1 else ''} paid"},
+        {"label": "Outstanding", "value": _headline(float(w["waiting_pay"])), "bar": BAD if w["waiting_pay"] else GOOD,
+         "note": f"{w['waiting_days']} day{'s' if w['waiting_days'] != 1 else ''} waiting"},
+    ]
+    y = 0.86 + G
+    kw = (inner - G * (len(tiles) - 1)) / len(tiles)
+    for i, t in enumerate(tiles):
+        _kpi(cv, M + i * (kw + G), y, kw, 1.15, t)
+    y += 1.15 + G
+    w3 = (inner - 2 * G) / 3
+    big = 2 * w3 + G
+    _, rect = cv.card(M, y, big, 2.6, "Earnings per day" if by_pay else "Hours per day",
+                      f"{_headline(float(w['earned']))} {c}" if by_pay else f"{h}h {m:02d}m")
+    _columns(cv, rect, days, vals, None, "", "", fmt=None if by_pay else (lambda v: f"{v:.1f}".rstrip("0").rstrip(".")))
+    _, rect = cv.card(M + big + G, y, w3, 2.6, "Earned by person" if by_pay else "Hours by person")
+    share = {(p["client"] or "No person"): (float(p["earned"]) if by_pay else p["minutes"] / 60) for p in people}
+    if share and sum(share.values()):
+        _donut(cv, rect, dict(sorted(share.items(), key=lambda x: -x[1])), "total" if by_pay else "hours")
+    y += 2.6 + G
+    mh = 0.52 + 0.3 * (rows_n + 1)
+    _, rect = cv.card(M, y, inner, mh, "By person", "Outstanding = worked, not yet paid")
+    rows, colors = [], []
+    for p in people[:rows_n]:
+        ph, pm = divmod(p["minutes"], 60)
+        rows.append([p["client"] or "No person", str(p["days"]), f"{ph}:{pm:02d}" if p["minutes"] else "–",
+                     f"{float(p['earned']):,.0f}" if p["earned"] else "–",
+                     f"{float(p['waiting_pay']):,.0f}" if p.get("waiting_pay") else "–",
+                     str(p["waiting_days"]) if p["waiting_days"] else "–"])
+        colors.append([None, None, None, None, BAD if p.get("waiting_pay") else MUTED, None])
+    _matrix(cv, rect, ["Person", "Days", "Hours", f"Earned ({c})", f"Outstanding ({c})", "Unpaid days"], rows, colors,
+            widths=[0.3, 0.1, 0.12, 0.18, 0.18, 0.12])
+    foot = cv.blank(M, H - M + 0.02, inner, M - 0.04)
+    foot.text(0, 0.5, r["footer"], fontsize=7, color=MUTED, va="center")
+    return cv.png()

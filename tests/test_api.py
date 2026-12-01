@@ -450,3 +450,26 @@ async def test_work_notes(client, s):
     assert r.json()["minutes"] == 0
     assert (await client.delete(f"/api/notes/{n['id']}")).json()["ok"]
     assert len((await client.get("/api/notes")).json()["items"]) == 1
+
+
+async def test_powerbi_feed(client, monkeypatch):
+    """Per-user secret link returns CSV tables; a bad token or table is 404; 'new' replaces the token."""
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "webapp_url", "https://bot.example")
+    await client.post("/api/setup", json={"currency": "USD", "timezone": "UTC"})
+    await client.post("/api/transactions", json={"type": "expense", "amount": "12.5", "note": "coffee"})
+    r = (await client.get("/api/powerbi")).json()
+    link = r["links"]["transactions"]
+    assert link.startswith("https://bot.example/bi/")
+    path = link.replace("https://bot.example", "")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app()), base_url="http://t") as anon:
+        res = await anon.get(path)  # Power BI has no Telegram login: the link itself is the key
+    assert res.status_code == 200 and res.headers["content-type"].startswith("text/csv")
+    body = res.content.decode("utf-8-sig")
+    assert body.splitlines()[0].startswith("id,date,year,month,type") and "coffee" in body and "-12.50" in body
+    for table in r["tables"]:
+        assert (await client.get(path.replace("transactions.csv", f"{table}.csv"))).status_code == 200
+    assert (await client.get(path.replace("transactions.csv", "secrets.csv"))).status_code == 404
+    assert (await client.get("/bi/" + "x" * 32 + "/transactions.csv")).status_code == 404
+    new = (await client.get("/api/powerbi?new=true")).json()["links"]["transactions"]
+    assert new != link and (await client.get(path)).status_code == 404
