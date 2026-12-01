@@ -4,6 +4,7 @@ The interactive version lives in the Mini App."""
 from __future__ import annotations
 
 import io
+import logging
 from datetime import date
 from itertools import accumulate
 
@@ -14,6 +15,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib import font_manager  # noqa: E402
 from matplotlib.patches import FancyBboxPatch, Rectangle  # noqa: E402
 from matplotlib.ticker import FuncFormatter, MaxNLocator  # noqa: E402
+
+logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)  # "no bold weight" notes for fallback fonts
 
 # ---------- design tokens (Power BI default theme) ----------
 CANVAS = "#f3f2f1"      # report page background
@@ -35,16 +38,18 @@ M = 0.22         # outer margin
 G = 0.16         # gap between visuals
 
 
-def _pick_font() -> str:
+def _pick_fonts() -> list[str]:
+    """Main typeface first, then fonts that cover Korean, Chinese and Japanese names
+    (matplotlib falls back glyph by glyph through this list), then DejaVu Sans."""
     have = {f.name for f in font_manager.fontManager.ttflist}
-    for name in ("Segoe UI", "Inter", "Helvetica Neue", "Arial", "Liberation Sans"):
-        if name in have:
-            return name
-    return "DejaVu Sans"
+    main = next((n for n in ("Segoe UI", "Inter", "Helvetica Neue", "Arial", "Liberation Sans") if n in have), None)
+    cjk = [n for n in ("NanumGothic", "Noto Sans CJK KR", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo",
+                       "WenQuanYi Zen Hei", "Droid Sans Fallback") if n in have]
+    return ([main] if main else []) + cjk + ["DejaVu Sans"]
 
 
 plt.rcParams.update({
-    "font.family": _pick_font(),
+    "font.family": _pick_fonts(),
     "font.size": 9,
     "axes.edgecolor": BORDER,
     "axes.labelcolor": MUTED,
@@ -231,7 +236,8 @@ def _line(cv: Canvas, rect, cur: dict, prev: dict | None, cur_label: str, prev_l
     ax = cv.plot_axes(rect, left=0.5, top=0.32, right=0.5)
     days = list(cur["daily"].keys())
     spent = list(accumulate(float(v) for v in cur["daily"].values()))
-    p = list(accumulate(float(v) for v in prev["daily"].values())) if prev else []
+    has_prev = prev and (prev["expense"] or prev["income"])
+    p = list(accumulate(float(v) for v in prev["daily"].values())) if has_prev else []
     hs = []
     hs += ax.plot(range(len(spent)), spent, color=BRAND, lw=2.4)
     ax.fill_between(range(len(spent)), spent, color=BRAND, alpha=0.08, lw=0)
@@ -282,7 +288,7 @@ def _clustered_bars(cv: Canvas, rect, cur: dict, prev: dict | None, cur_label: s
     ax.grid(axis="x", color=GRID, lw=0.8)
     ax.spines["bottom"].set_visible(False)
     a = [float(cur["by_category"][k]) for k in names]
-    b = [float(prev["by_category"].get(k, 0)) for k in names] if prev else []
+    b = [float(prev["by_category"].get(k, 0)) for k in names] if prev and prev["expense"] else []
     hh = 0.38 if b else 0.6
     hs = [ax.barh([i - (hh / 2 if b else 0) for i in range(len(a))], a, hh, color=BRAND)]
     if b:
@@ -320,7 +326,7 @@ def _columns(cv: Canvas, rect, days: list[date], vals: list[float], prev_vals: l
     if avg and not prev_vals and n > 10:
         ax.axhline(avg, color=MUTED, lw=0.9, ls=(0, (3, 2)))
         ax.annotate(f"Avg {fmt(avg)}", (n - 0.5, avg), xytext=(0, 3), textcoords="offset points", ha="right",
-                    fontsize=7.5, color=MUTED)
+                    fontsize=7.5, color=MUTED, bbox=dict(fc="white", ec="none", pad=1.2), zorder=6)
     ax.set_xlim(-0.6, n - 0.4)
     ax.set_ylim(0, max(vals + (prev_vals or []) + [1]) * 1.18)
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: fmt(v)))
@@ -364,7 +370,7 @@ def _chg(cur, prev, higher_is_better=True):
     if abs(ch) < 0.05:
         return "0%", MUTED
     good = (ch > 0) == higher_is_better
-    return f"{'▲' if ch > 0 else '▼'} {_pct(ch)}", GOOD if good else BAD
+    return f"{'▲' if ch > 0 else '▼'} {_pct(ch) if abs(ch) < 1000 else '>999%'}", GOOD if good else BAD
 
 
 def _statement_matrix(cv, rect, cur, prev, cur_h, prev_h):
@@ -417,7 +423,8 @@ def report_chart(r: dict) -> bytes | None:
         days = list(cur["daily"])
         _, rect = cv.card(M, y, big, 2.75, "Spending by day", r["trend_caption"] or f"{r['cur_label']} vs {r['prev_label']}")
         _columns(cv, rect, days, [float(v) for v in cur["daily"].values()],
-                 [float(v) for v in prev["daily"].values()][:len(days)], r["cur_label"], r["prev_label"])
+                 [float(v) for v in prev["daily"].values()][:len(days)] if prev["expense"] else None,
+                 r["cur_label"], r["prev_label"])
     else:
         _, rect = cv.card(M, y, big, 2.75, "Cumulative spending", r["trend_caption"])
         _line(cv, rect, trend, trend_prev, r["trend_label"], r["trend_prev_label"])
