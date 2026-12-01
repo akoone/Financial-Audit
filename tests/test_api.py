@@ -473,3 +473,22 @@ async def test_powerbi_feed(client, monkeypatch):
     assert (await client.get("/bi/" + "x" * 32 + "/transactions.csv")).status_code == 404
     new = (await client.get("/api/powerbi?new=true")).json()["links"]["transactions"]
     assert new != link and (await client.get(path)).status_code == 404
+
+
+async def test_repeat_and_reminder_settings(client, s):
+    await client.post("/api/setup", json={"currency": "USD", "timezone": "UTC"})
+    me = (await client.get("/api/me")).json()
+    assert me["remind_time"] == "21:00" and me["recurring"] == []
+    r = await client.post("/api/transactions", json={"type": "expense", "amount": "500", "note": "rent",
+                                                       "date": "2026-11-05", "repeat": "month"})
+    assert r.status_code == 200, r.text
+    assert r.json()["repeat"]["when"] == "monthly on day 5" and r.json()["repeat"]["next"] == "2026-12-05"
+    rec = (await client.get("/api/me")).json()["recurring"]
+    assert len(rec) == 1 and rec[0]["note"] == "rent" and rec[0]["amount"] == 500
+    r = await client.delete(f"/api/recurring/{rec[0]['id']}")
+    assert r.status_code == 200 and r.json()["recurring"] == []
+    assert (await client.delete("/api/recurring/999")).status_code == 404
+    r = await client.post("/api/settings", json={"remind_time": "22:15"})
+    assert r.json()["remind_time"] == "22:15"
+    assert (await client.post("/api/settings", json={"remind_time": "25:00"})).status_code == 422
+    assert (await client.post("/api/settings", json={"remind_time": ""})).json()["remind_time"] == ""

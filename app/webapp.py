@@ -281,7 +281,32 @@ def create_app(bot: Bot | None = None, dp: Dispatcher | None = None) -> FastAPI:
             "reports": [{"kind": k, "time": sched[k].send_time, "enabled": sched[k].enabled,
                          "next": _next_send(sched[k], user.timezone)}
                         for k in REPORT_KINDS if k in sched],
+            "remind_time": user.remind_time or "",
+            "recurring": await _recurring_json(s, user),
         }
+
+    async def _recurring_json(s, user) -> list[dict]:
+        from . import collect
+        out = []
+        for r in await collect.rules(s, user):
+            cat = await s.get(Category, r.category_id) if r.category_id else None
+            acc = await s.get(Account, r.account_id)
+            out.append({"id": r.id, "type": r.kind, "amount": _f(r.amount), "currency": r.currency,
+                        "note": r.note, "category": f"{cat.emoji} {cat.name}" if cat else "",
+                        "account": acc.name if acc else "", "every": r.every, "day": r.day,
+                        "when": collect.describe(r), "next": str(r.next_on)})
+        return out
+
+    @app.delete("/api/recurring/{rule_id}")
+    async def stop_recurring(rule_id: int, ctx: Ctx = Depends(get_ctx)):
+        from .models import RecurringRule
+        s, user = ctx.s, ctx.need()
+        rule = await s.get(RecurringRule, rule_id)
+        if rule is None or rule.user_id != user.id:
+            raise HTTPException(404, "Not found")
+        rule.active = False
+        await s.commit()
+        return {"ok": True, "recurring": await _recurring_json(s, user)}
 
     @app.post("/api/setup")
     async def setup(body: dict = Body(...), ctx: Ctx = Depends(get_ctx)):
@@ -303,6 +328,11 @@ def create_app(bot: Bot | None = None, dp: Dispatcher | None = None) -> FastAPI:
             if body["timezone"] not in _timezones():
                 raise HTTPException(422, "Unknown timezone")
             user.timezone = body["timezone"]
+        if "remind_time" in body:
+            at = str(body["remind_time"] or "")
+            if at and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
+                raise HTTPException(422, "Reminder time must look like 21:00")
+            user.remind_time = at
         for r in body.get("reports") or []:
             kind, at = r.get("kind"), str(r.get("time") or "")
             if kind not in REPORT_KINDS or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
@@ -317,8 +347,9 @@ def create_app(bot: Bot | None = None, dp: Dispatcher | None = None) -> FastAPI:
         from .scheduler import schedule_user
         schedule_user(user)  # takes effect right away, no restart
         rows = (await s.execute(select(ReportSchedule).where(ReportSchedule.user_id == user.id))).scalars()
-        return {"ok": True, "reports": [{"kind": r.kind, "time": r.send_time, "enabled": r.enabled,
-                                         "next": _next_send(r, user.timezone)} for r in rows]}
+        return {"ok": True, "remind_time": user.remind_time or "",
+                "reports": [{"kind": r.kind, "time": r.send_time, "enabled": r.enabled,
+                             "next": _next_send(r, user.timezone)} for r in rows]}
 
     # ---------- dashboard ----------
 
@@ -484,8 +515,13 @@ def create_app(bot: Bot | None = None, dp: Dispatcher | None = None) -> FastAPI:
                                          merchant=str(body.get("merchant") or "")[:120], on=on, created_via="app")
         except fx.FxUnavailable:
             raise HTTPException(503, "Couldn't get an exchange rate right now. Try again in a minute.")
+        repeat = None
+        if body.get("repeat") in ("month", "week"):
+            from . import collect
+            rule = await collect.rule_from_transaction(s, user, t, body["repeat"])
+            repeat = {"id": rule.id, "when": collect.describe(rule), "next": str(rule.next_on)}
         await s.commit()
-        return {"ok": True, "transaction": tx_json(t)}
+        return {"ok": True, "transaction": tx_json(t), "repeat": repeat}
 
     @app.patch("/api/transactions/{tx_id}")
     async def edit_transaction(tx_id: int, body: dict = Body(...), ctx: Ctx = Depends(get_ctx)):
