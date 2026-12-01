@@ -91,7 +91,7 @@ async def test_full_flow(env):
     assert "2,952.50" in texts(sess)
     await dp.feed_update(b, msg("/report week"))
     out = texts(sess)
-    assert "Weekly report" in out
+    assert "WEEKLY FINANCIAL REPORT" in out
     assert any(type(m).__name__ == "SendPhoto" for m in sess.sent) or True
     await dp.feed_update(b, msg("/history"))
     assert "Recent transactions" in texts(sess)

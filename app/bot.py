@@ -356,9 +356,29 @@ async def send_report(bot: Bot, s, user: User, kind: str, chat_id: int | None = 
         await bot.send_photo(chat_id, BufferedInputFile(rep.chart, "report.png"))
     if rep.work_chart:
         await bot.send_photo(chat_id, BufferedInputFile(rep.work_chart, "work.png"))
-    for i in range(0, len(rep.text), 4000):
-        chunk = rep.text[i:i + 4000]
-        await bot.send_message(chat_id, chunk, reply_markup=markup if i + 4000 >= len(rep.text) else None)
+    chunks = split_message(rep.text)
+    for i, chunk in enumerate(chunks):
+        await bot.send_message(chat_id, chunk, reply_markup=markup if i == len(chunks) - 1 else None)
+
+
+def split_message(text: str, limit: int = 4000) -> list[str]:
+    """Split at blank lines so a section (and its <pre> table) never breaks across two messages."""
+    out, cur = [], ""
+    for block in text.split("\n\n"):
+        while len(block) > limit:  # one huge block: hard cut (rare, e.g. a very long AI paragraph)
+            if cur:
+                out.append(cur)
+                cur = ""
+            out.append(block[:limit])
+            block = block[limit:]
+        if cur and len(cur) + 2 + len(block) > limit:
+            out.append(cur)
+            cur = block
+        else:
+            cur = f"{cur}\n\n{block}" if cur else block
+    if cur:
+        out.append(cur)
+    return out or [""]
 
 
 @router.message(Command("report"))
