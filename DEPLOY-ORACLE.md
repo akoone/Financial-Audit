@@ -130,7 +130,7 @@ Then it installs Docker, opens the server firewall, builds the bot and starts it
 What the script set up for you:
 
 - The bot, the database and **Caddy** (gets and renews the free HTTPS certificate) run in Docker and **start again by themselves after a reboot or crash**.
-- A **backup every night at 03:00** into `~/backups` on the server (14 days kept), on top of the monthly backup zip the bot already sends to your Telegram.
+- A **backup every night at 03:00** into `~/backups` on the server (14 days kept), on top of the monthly Excel backup the bot already sends to your Telegram.
 - Your settings are in `~/finance-bot/.env`.
 
 ## 9. Check that it works
@@ -177,7 +177,7 @@ You have three independent copies:
 
 1. **Neon** itself (keeps 6 hours of restore history on the free plan).
 2. **Nightly SQL backups** on the server in `~/backups/finance_YYYY-MM-DD.sql.gz`.
-3. **Monthly backup zip** the bot sends to your Telegram chat (and `/backup` any time).
+3. **Monthly Excel backup** the bot sends to your Telegram chat (and `/backup` any time).
 
 To download a server backup to your phone: in Cloud Shell (not on the server) run
 `scp -i ~/oracle.key "ubuntu@YOUR_IP:backups/*.gz" ~/`, then **⚙ → Download** and type the file name.

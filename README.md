@@ -26,11 +26,11 @@ It works for anyone who opens it. Every Telegram user gets their own separate da
 | Ask anything | `? how much did I spend on eating out this month` |
 | Net worth | `/networth`. Investments and property use `/value Stocks 15400` |
 | Daily records | Every night the bot freezes each account's balance and your net worth. `/networth` shows the change vs 30 days, the start of the year and 1 year ago |
-| Month-end statement | `/statement` (or `last`, `2026-10`, `2026`) shows opening vs closing net worth and what moved it: income, spending, savings, and value/exchange-rate changes. Includes a CSV. It's sent automatically on the 1st |
+| Month-end statement | `/statement` (or `last`, `2026-10`, `2026`) shows opening vs closing net worth and what moved it: income, spending, savings, and value/exchange-rate changes. Includes an Excel file. It's sent automatically on the 1st |
 | Edit history | Every new entry, change and deletion is logged with the full record. See `/edits` |
-| Backups | `/backup` sends a zip with all of your data: CSV files for Excel (including `work_notes.csv`) plus JSON. A backup is also sent automatically on the 1st of each month, so Telegram keeps a copy in your chat |
-| SQL tools | The data lives in PostgreSQL (Neon). Connect DBeaver, pgAdmin, DataGrip, Excel or Power BI with the connection details from the Neon console. Main tables: `transactions`, `accounts`, `categories`, `work_notes`, `snapshots`, `snapshot_lines`. MySQL Workbench can't connect to PostgreSQL, so import the backup CSVs into it instead |
-| Export / privacy | `/export` downloads a CSV. `/deleteme` wipes all of your data |
+| Backups | `/backup` sends one Excel file (.xlsx, no zip) with all of your data, a sheet each for transactions, accounts, categories, net worth history, account balances, edit history and work notes. A backup is also sent automatically on the 1st of each month, so Telegram keeps a copy in your chat |
+| SQL tools | The data lives in PostgreSQL (Neon). Connect DBeaver, pgAdmin, DataGrip, Excel or Power BI with the connection details from the Neon console. Main tables: `transactions`, `accounts`, `categories`, `work_notes`, `snapshots`, `snapshot_lines`. MySQL Workbench can't connect to PostgreSQL, so import the backup Excel sheets into it instead |
+| Export / privacy | `/export` sends an Excel file of all transactions. `/deleteme` wipes all of your data |
 
 ## Setup (about 15 minutes)
 
@@ -66,9 +66,9 @@ Set `WEBAPP_URL=https://bot.example.com` in `.env` and restart. Then:
 ## Keeping your records for years
 
 - **Database.** Use PostgreSQL, either Neon or the bundled one with Docker. All money is stored as exact decimals, never rounded floats. New versions add their new columns automatically on start, without touching existing data.
-- **Three independent copies.** The database itself, the monthly backup zip in your Telegram chat, and (with Docker) the nightly `pg_dump` from DEPLOY-ORACLE.md. If one is lost, the others remain.
+- **Three independent copies.** The database itself, the monthly Excel backup in your Telegram chat, and (with Docker) the nightly `pg_dump` from DEPLOY-ORACLE.md. If one is lost, the others remain.
 - **Frozen history.** Nightly snapshots record what every account held each day, in its own currency and in your base currency at that day's exchange rate. Old statements therefore never change, even when rates or later edits change today's numbers.
-- **Readable without the bot.** The backup is plain CSV and JSON, so you can open it in Excel or import it anywhere, years from now.
+- **Readable without the bot.** The backup is a plain Excel workbook with real numbers and dates, so you can open it in Excel, Google Sheets or LibreOffice, or import it anywhere, years from now.
 
 ## Running it publicly: costs and responsibility
 
@@ -84,10 +84,11 @@ app/
   main.py        starts the bot (polling, or webhook on Render), scheduler and web server
   bot.py         Telegram commands, quick entry, receipts, statements, edit buttons
   parser.py      quick-entry grammar
-  services.py    accounts, transactions, transfers, balances, net worth, stats, CSV export
+  services.py    accounts, transactions, transfers, balances, net worth, stats, Excel/CSV export
   categories.py  default categories and keywords
   importers.py   bank alert saving with de-duplication, CSV/PDF statement import
   ai.py          Claude API: receipts, alerts, statements, categories, insights, questions
+  xlsx.py        Excel workbooks for /export, statements and /backup (no zip)
   powerbi.py     read-only CSV data feed for Power BI / Excel (/bi/<token>/<table>.csv)
   reports.py     report text (money and work) + AI advice
   charts.py      Power BI-style dashboard images for reports and the work summary

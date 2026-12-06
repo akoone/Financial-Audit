@@ -1117,15 +1117,15 @@ def create_app(bot: Bot | None = None, dp: Dispatcher | None = None) -> FastAPI:
                 await send_backup(bot, s, user)
             elif what == "export":
                 await bot.send_document(user.telegram_id, BufferedInputFile(
-                    await sv.export_csv(s, user), f"transactions_{today}.csv"),
-                    caption="All transactions (opens in Excel / Google Sheets).")
+                    await sv.export_xlsx(s, user), f"transactions_{today}.xlsx"),
+                    caption="All transactions as an Excel file (also opens in Google Sheets).")
             elif what == "statement":
                 start, end = month_bounds(body.get("month") or today.strftime("%Y-%m"), today)
                 end = min(end, today)
                 st = await sv.statement(s, user, start, end)
                 await bot.send_message(user.telegram_id, statement_text(st))
                 await bot.send_document(user.telegram_id, BufferedInputFile(
-                    sv.statement_csv(st), f"statement_{start}_{end}.csv"))
+                    sv.statement_xlsx(st), f"statement_{start}_{end}.xlsx"))
             else:
                 raise HTTPException(422, "Unknown file")
         except TelegramForbiddenError:

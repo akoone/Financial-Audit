@@ -47,7 +47,7 @@ Only one copy of the bot should run per token. When the Render copy starts it ta
 ### Backups with this setup
 
 - Neon keeps its own restore history (6 hours on the free plan).
-- The bot sends a full backup zip to your Telegram chat on the 1st of every month, and on demand from **Statement → Send a full backup** in the app or `/backup`.
+- The bot sends a full backup (one Excel file) to your Telegram chat on the 1st of every month, and on demand from **Statement → Send a full backup** in the app or `/backup`.
 
 ## B. Oracle Cloud Always Free (24/7, no hour limit)
 

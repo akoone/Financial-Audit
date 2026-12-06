@@ -37,7 +37,7 @@ COMMANDS = [
     ("accounts", "Manage accounts"),
     ("reports", "Automatic report times"),
     ("connect", "Automatic bank alerts"),
-    ("export", "Download CSV"),
+    ("export", "Download Excel file"),
     ("powerbi", "Live data links for Power BI / Excel"),
     ("help", "How to use"),
 ]
