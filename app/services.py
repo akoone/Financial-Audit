@@ -708,22 +708,36 @@ def stats_for_ai(cur: dict, prev: dict, extra: dict | None = None) -> dict:
     }
 
 
-async def export_csv(s: AsyncSession, user: User, start: date | None = None, end: date | None = None) -> bytes:
+async def export_rows(s: AsyncSession, user: User, start: date | None = None,
+                      end: date | None = None) -> tuple[list, list]:
     q = select(Transaction).where(Transaction.user_id == user.id)
     if start:
         q = q.where(Transaction.occurred_on >= start)
     if end:
         q = q.where(Transaction.occurred_on <= end)
-    rows = (await s.execute(q.order_by(Transaction.occurred_on, Transaction.id))).unique().scalars()
+    txs = (await s.execute(q.order_by(Transaction.occurred_on, Transaction.id))).unique().scalars()
+    header = ["id", "date", "type", "account", "amount", "currency", "account_amount",
+              f"amount_{user.base_currency}", "category", "merchant", "note", "tags", "source"]
+    rows = [[t.id, t.occurred_on, t.type, t.account.name, t.amount, t.currency, t.account_amount,
+             t.base_amount, t.category.name if t.category else "", t.merchant, t.note,
+             " ".join(t.tags or []), t.created_via] for t in txs]
+    return header, rows
+
+
+async def export_csv(s: AsyncSession, user: User, start: date | None = None, end: date | None = None) -> bytes:
+    header, rows = await export_rows(s, user, start, end)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["id", "date", "type", "account", "amount", "currency", "account_amount",
-                f"amount_{user.base_currency}", "category", "merchant", "note", "tags", "source"])
-    for t in rows:
-        w.writerow([t.id, t.occurred_on, t.type, t.account.name, t.amount, t.currency, t.account_amount,
-                    t.base_amount, t.category.name if t.category else "", t.merchant, t.note,
-                    " ".join(t.tags or []), t.created_via])
+    w.writerow(header)
+    w.writerows(rows)
     return buf.getvalue().encode("utf-8-sig")
+
+
+async def export_xlsx(s: AsyncSession, user: User, start: date | None = None, end: date | None = None) -> bytes:
+    """All transactions as an Excel workbook (sent straight to the chat, no zip)."""
+    from . import xlsx
+    header, rows = await export_rows(s, user, start, end)
+    return xlsx.workbook([("Transactions", header, rows)])
 
 
 # ---------- accountability: audit log, snapshots, statements, backups ----------
@@ -831,29 +845,27 @@ async def statement(s: AsyncSession, user: User, start: date, end: date) -> Stat
     return Statement(start, end, user.base_currency, opening, closing, st["income"], st["expense"], rows)
 
 
-def statement_csv(stmt: Statement) -> bytes:
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow([f"Statement {stmt.start} to {stmt.end}", f"currency {stmt.currency}"])
-    w.writerow(["account", "account currency", f"opening ({stmt.start})", f"closing ({stmt.end})", "change"])
-    for name, cur, o, c in stmt.lines:
-        w.writerow([name, cur, f"{o:.2f}", f"{c:.2f}", f"{c - o:.2f}"])
+def statement_rows(stmt: Statement) -> tuple[list, list]:
+    header = ["account", "account currency", f"opening ({stmt.start})", f"closing ({stmt.end})", "change"]
+    rows = [[name, cur, o, c, c - o] for name, cur, o, c in stmt.lines]
     op = stmt.opening.net_worth if stmt.opening else Decimal(0)
-    w.writerow(["NET WORTH", stmt.currency, f"{op:.2f}", f"{stmt.closing.net_worth:.2f}", f"{stmt.change:.2f}"])
-    w.writerow([])
-    w.writerow(["income", f"{stmt.income:.2f}"])
-    w.writerow(["spending", f"{stmt.expense:.2f}"])
-    w.writerow(["saved (income - spending)", f"{stmt.saved:.2f}"])
-    w.writerow(["value / FX / corrections", f"{stmt.other:.2f}"])
-    return buf.getvalue().encode("utf-8-sig")
+    rows.append(["NET WORTH", stmt.currency, op, stmt.closing.net_worth, stmt.change])
+    rows += [[], ["income", stmt.income], ["spending", stmt.expense],
+             ["saved (income - spending)", stmt.saved], ["value / FX / corrections", stmt.other]]
+    return header, rows
 
 
-async def backup_zip(s: AsyncSession, user: User) -> bytes:
-    """Complete copy of the user's data: CSV files (Excel) + one JSON file (machine-readable)."""
+def statement_xlsx(stmt: Statement) -> bytes:
+    from . import xlsx
+    header, rows = statement_rows(stmt)
+    return xlsx.workbook([(f"Statement {stmt.currency}", header, rows)])
+
+
+async def backup_xlsx(s: AsyncSession, user: User) -> bytes:
+    """Complete copy of the user's data as one Excel workbook, one sheet per table (no zip)."""
     import json
-    import zipfile
+    from . import xlsx
     from .models import AuditLog, SnapshotLine, WorkNote
-    out = io.BytesIO()
     notes = list((await s.execute(select(WorkNote).where(WorkNote.user_id == user.id)
                                   .order_by(WorkNote.day, WorkNote.id))).scalars())
     accs = await accounts(s, user, include_archived=True)
@@ -861,46 +873,30 @@ async def backup_zip(s: AsyncSession, user: User) -> bytes:
     snaps = await snapshot_history(s, user)
     audit_rows = list((await s.execute(select(AuditLog).where(AuditLog.user_id == user.id)
                                        .order_by(AuditLog.id))).scalars())
-    txs = list((await s.execute(select(Transaction).where(Transaction.user_id == user.id)
-                                .order_by(Transaction.occurred_on, Transaction.id))).unique().scalars())
-
-    def to_csv(header, rows):
-        b = io.StringIO()
-        w = csv.writer(b)
-        w.writerow(header)
-        w.writerows(rows)
-        return b.getvalue().encode("utf-8-sig")
-
     snap_lines = []
     for sn in snaps:
         for l in (await s.execute(select(SnapshotLine).where(SnapshotLine.snapshot_id == sn.id))).scalars():
             snap_lines.append([sn.day, l.account_name, l.account_type, l.currency, l.balance, l.value_base])
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("transactions.csv", await export_csv(s, user))
-        z.writestr("accounts.csv", to_csv(["id", "name", "type", "currency", "opening_balance", "archived"],
-                                          [[a.id, a.name, a.type, a.currency, a.opening_balance, a.archived] for a in accs]))
-        z.writestr("net_worth_history.csv", to_csv(
-            ["date", "currency", "assets", "liabilities", "net_worth"],
-            [[x.day, x.base_currency, x.assets, x.liabilities, x.net_worth] for x in snaps]))
-        z.writestr("account_balances_history.csv", to_csv(
-            ["date", "account", "type", "currency", "balance", f"value_{user.base_currency}"], snap_lines))
-        z.writestr("edit_history.csv", to_csv(["at", "action", "transaction_id", "detail", "record"],
-                                              [[a.at, a.action, a.transaction_id, a.detail, json.dumps(a.data, ensure_ascii=False)]
-                                               for a in audit_rows]))
-        z.writestr("work_notes.csv", to_csv(
-            ["date", "worked_for", "address", "title", "text", "worked", "start", "end", "break_min", "worked_minutes",
-             f"day_pay_{user.base_currency}", "extra_minutes", f"extra_pay_{user.base_currency}", "extra_note",
-             f"total_pay_{user.base_currency}", "paid", "paid_on", "color", "pinned", "archived"],
-            [[n.day, n.client, n.address, n.title, n.body, n.worked, n.start, n.end, n.break_min, n.minutes,
-              n.pay, n.extra_minutes, n.extra_pay, n.extra_note, n.total_pay,
-              n.paid, n.paid_on or "", n.color, n.pinned, n.archived] for n in notes]))
-        z.writestr("backup.json", json.dumps({
-            "exported_at": str(local_today(user)), "base_currency": user.base_currency, "timezone": user.timezone,
-            "accounts": [{"id": a.id, "name": a.name, "type": a.type, "currency": a.currency,
-                          "opening_balance": str(a.opening_balance), "archived": a.archived} for a in accs],
-            "categories": [{"id": c.id, "name": c.name, "kind": c.kind} for c in cats],
-            "transactions": [tx_dict(t) for t in txs],
-            "snapshots": [{"date": str(x.day), "net_worth": str(x.net_worth), "assets": str(x.assets),
-                           "liabilities": str(x.liabilities)} for x in snaps],
-        }, ensure_ascii=False, indent=1, default=str))
-    return out.getvalue()
+    bc = user.base_currency
+    tx_header, tx_rows = await export_rows(s, user)
+    return xlsx.workbook([
+        ("Transactions", tx_header, tx_rows),
+        ("Accounts", ["id", "name", "type", "currency", "opening_balance", "archived"],
+         [[a.id, a.name, a.type, a.currency, a.opening_balance, a.archived] for a in accs]),
+        ("Categories", ["id", "name", "kind"], [[c.id, c.name, c.kind] for c in cats]),
+        ("Net worth history", ["date", "currency", "assets", "liabilities", "net_worth"],
+         [[x.day, x.base_currency, x.assets, x.liabilities, x.net_worth] for x in snaps]),
+        ("Account balances", ["date", "account", "type", "currency", "balance", f"value_{bc}"], snap_lines),
+        ("Edit history", ["at", "action", "transaction_id", "detail", "record"],
+         [[a.at, a.action, a.transaction_id, a.detail, json.dumps(a.data, ensure_ascii=False)]
+          for a in audit_rows]),
+        ("Work notes",
+         ["date", "worked_for", "address", "title", "text", "worked", "start", "end", "break_min", "worked_minutes",
+          f"day_pay_{bc}", "extra_minutes", f"extra_pay_{bc}", "extra_note",
+          f"total_pay_{bc}", "paid", "paid_on", "color", "pinned", "archived"],
+         [[n.day, n.client, n.address, n.title, n.body, n.worked, n.start, n.end, n.break_min, n.minutes,
+           n.pay, n.extra_minutes, n.extra_pay, n.extra_note, n.total_pay,
+           n.paid, n.paid_on, n.color, n.pinned, n.archived] for n in notes]),
+        ("About", ["field", "value"],
+         [["exported_at", local_today(user)], ["base_currency", bc], ["timezone", user.timezone]]),
+    ])

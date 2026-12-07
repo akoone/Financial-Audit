@@ -51,7 +51,7 @@ HELP = """<b>How to log money</b>
 /undo – delete the last entry
 /accounts, /addaccount, /value, /default – manage accounts
 /reports – automatic report times
-/export – CSV of all transactions
+/export – Excel file of all transactions
 /powerbi – live data links for Power BI / Excel
 /statement – month-end statement (opening vs closing)
 /backup – full backup file · /edits – change history
@@ -547,9 +547,9 @@ async def undo(msg: Message, s, user):
 async def export(msg: Message, s, user):
     if not await require_user(msg, user):
         return
-    data = await sv.export_csv(s, user)
-    await msg.answer_document(BufferedInputFile(data, f"transactions_{date.today()}.csv"),
-                              caption="All transactions (opens in Excel / Google Sheets).")
+    data = await sv.export_xlsx(s, user)
+    await msg.answer_document(BufferedInputFile(data, f"transactions_{date.today()}.xlsx"),
+                              caption="All transactions as an Excel file (also opens in Google Sheets).")
 
 
 @router.callback_query(F.data.startswith("edit:"))
@@ -660,7 +660,7 @@ async def powerbi_cmd(msg: Message, command: CommandObject, s, user):
     url = get_settings().public_url
     if not url:
         await msg.answer("The Power BI link needs the bot's web address (WEBAPP_URL in .env). "
-                         "Until then, use /export for a CSV file.")
+                         "Until then, use /export for an Excel file.")
         return
     new = (command.args or "").strip().lower() == "new"
     token = await powerbi.ensure_token(s, user, new=new)
@@ -1081,15 +1081,16 @@ async def statement_cmd(msg: Message, command: CommandObject, s, user):
         return
     st = await sv.statement(s, user, start, end)
     await msg.answer(statement_text(st))
-    await msg.answer_document(BufferedInputFile(sv.statement_csv(st), f"statement_{start}_{end}.csv"))
+    await msg.answer_document(BufferedInputFile(sv.statement_xlsx(st), f"statement_{start}_{end}.xlsx"))
 
 
 async def send_backup(bot: Bot, s, user: User, chat_id: int | None = None, caption: str = ""):
-    data = await sv.backup_zip(s, user)
+    data = await sv.backup_xlsx(s, user)
     await bot.send_document(chat_id or user.telegram_id,
-                            BufferedInputFile(data, f"money_backup_{date.today()}.zip"),
-                            caption=caption or "🗄 Full backup: all transactions, accounts, net worth history "
-                                               "and edit history (CSV for Excel + JSON). Keep it pinned or saved.")
+                            BufferedInputFile(data, f"money_backup_{date.today()}.xlsx"),
+                            caption=caption or "🗄 Full backup as one Excel file: a sheet each for transactions, "
+                                               "accounts, net worth history, balances, edits and work notes. "
+                                               "Keep it pinned or saved.")
 
 
 @router.message(Command("backup"))
@@ -1114,5 +1115,5 @@ async def edits_cmd(msg: Message, s, user):
         d = a.data or {}
         what = f"{d.get('amount', '')} {d.get('currency', '')} {d.get('merchant') or d.get('note') or ''}".strip()
         lines.append(f"• {a.at:%d %b %H:%M} {a.action}: {html.escape(what)} {html.escape(a.detail)}")
-    lines.append("\nThe full history is in /backup (edit_history.csv).")
+    lines.append("\nThe full history is in /backup (the Edit history sheet).")
     await msg.answer("\n".join(lines))

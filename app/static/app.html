@@ -2054,9 +2054,9 @@ function renderMore() {
     <div class="section-title">Your records</div>
     <div class="card">
       <button class="btn plain" data-send="backup">🗄 Send a full backup to the chat</button>
-      <button class="btn plain" data-send="export" style="margin-top:8px">📄 Send all entries as CSV</button>
+      <button class="btn plain" data-send="export" style="margin-top:8px">📄 Send all entries as an Excel file</button>
       <button class="btn plain" id="bi-links" style="margin-top:8px">📈 Power BI / Excel live links</button>
-      <div class="muted small" style="margin-top:10px">The backup has every entry, account, nightly balance record and edit, as Excel-ready CSV files plus JSON.
+      <div class="muted small" style="margin-top:10px">The backup has every entry, account, nightly balance record and edit, in one Excel file with a sheet for each.
         One is also sent to the chat automatically on the 1st of each month.</div></div>
     <div class="section-title">Automatic reports</div>
     <div class="card" id="reports">${m.reports.map(r => {
@@ -2144,7 +2144,7 @@ async function loadStatement() {
         <table class="tbl"><tr><th>Account</th><th>Start</th><th>End</th></tr>
         ${st.lines.map(l => `<tr><td>${esc(l.account)}</td><td>${esc(short(l.opening))}</td><td>${esc(short(l.closing))}</td></tr>`).join("")}
         <tr class="total"><td>Net worth</td><td>${st.opening ? esc(short(st.opening.net_worth)) : "–"}</td><td>${esc(short(st.closing.net_worth))}</td></tr></table>
-        <button class="btn plain" id="st-send" style="margin-top:12px">Send this statement to the chat (CSV)</button></div>`;
+        <button class="btn plain" id="st-send" style="margin-top:12px">Send this statement to the chat (Excel)</button></div>`;
     $("#st-send").onclick = async e => {
       e.target.disabled = true;
       try { await api("/api/send", {method: "POST", body: {what: "statement", month}}); haptic("success"); toast("Sent. Check your chat with the bot."); }

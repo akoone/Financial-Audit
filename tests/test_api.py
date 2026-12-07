@@ -450,6 +450,12 @@ async def test_work_notes(client, s):
     assert r.json()["minutes"] == 0
     assert (await client.delete(f"/api/notes/{n['id']}")).json()["ok"]
     assert len((await client.get("/api/notes")).json()["items"]) == 1
+    # the full backup is one Excel workbook with a Work notes sheet
+    import io
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(await sv.backup_xlsx(s, await sv.get_user(s, 42))))
+    rows = list(wb["Work notes"].iter_rows(values_only=True))
+    assert rows[0][0] == "date" and rows[1][3] == "Idea"
 
 
 async def test_powerbi_feed(client, monkeypatch):

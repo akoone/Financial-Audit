@@ -1,9 +1,9 @@
 import io
-import json
 import zipfile
 from datetime import date, timedelta
 from decimal import Decimal
 
+import openpyxl
 from sqlalchemy import select
 
 from app import services as sv
@@ -28,8 +28,9 @@ async def test_snapshots_and_statement(s):
     assert st.opening.net_worth == Decimal(1500) and st.closing.net_worth == Decimal(1850)
     assert st.change == Decimal(350) and st.saved == Decimal(200) and st.other == Decimal(150)
     assert dict((n, (o, c)) for n, _, o, c in st.lines)["Stocks"] == (Decimal(500), Decimal(650))
-    csv_text = sv.statement_csv(st).decode("utf-8-sig")
-    assert "NET WORTH" in csv_text and "1850.00" in csv_text
+    ws = openpyxl.load_workbook(io.BytesIO(sv.statement_xlsx(st))).active
+    net = [r for r in ws.iter_rows(values_only=True) if r and r[0] == "NET WORTH"][0]
+    assert net[3] == 1850 and net[4] == 350
     # re-taking today's snapshot replaces it (one per day)
     await sv.take_snapshot(s, u)
     await sv.take_snapshot(s, u)
@@ -52,10 +53,11 @@ async def test_audit_and_backup(s):
 
     await sv.add_transaction(s, u, cash, "expense", Decimal(7), note="bread")
     await sv.take_snapshot(s, u)
-    z = zipfile.ZipFile(io.BytesIO(await sv.backup_zip(s, u)))
-    names = set(z.namelist())
-    assert {"transactions.csv", "accounts.csv", "net_worth_history.csv", "account_balances_history.csv",
-            "edit_history.csv", "backup.json"} <= names
-    data = json.loads(z.read("backup.json"))
-    assert len(data["transactions"]) == 1 and data["transactions"][0]["note"] == "bread"
-    assert "coffee" in z.read("edit_history.csv").decode("utf-8-sig")
+    data = await sv.backup_xlsx(s, u)
+    assert data[:2] == b"PK" and not zipfile.ZipFile(io.BytesIO(data)).namelist()[0].endswith(".csv")
+    wb = openpyxl.load_workbook(io.BytesIO(data))
+    assert {"Transactions", "Accounts", "Categories", "Net worth history", "Account balances",
+            "Edit history", "Work notes"} <= set(wb.sheetnames)
+    tx = list(wb["Transactions"].iter_rows(values_only=True))
+    assert len(tx) == 2 and tx[1][10] == "bread" and tx[1][4] == -7
+    assert any("coffee" in str(r) for r in wb["Edit history"].iter_rows(values_only=True))
