@@ -14,8 +14,8 @@ from datetime import date, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import ai, services as sv
-from .charts import delta_text, pct_change, report_chart, work_chart
+from . import ai, forecast as fc, services as sv
+from .charts import delta_text, forecast_chart, pct_change, report_chart, work_chart
 from .charts import _headline as headline, _short as short
 from .models import AiInsight, User
 
@@ -29,6 +29,7 @@ class Report:
     text: str
     chart: bytes | None
     work_chart: bytes | None = None
+    forecast_chart: bytes | None = None
 
 
 # ---------- text helpers ----------
@@ -264,13 +265,29 @@ async def build_report(s: AsyncSession, user: User, kind: str, today: date | Non
     if cur["count"] == 0:
         lines += ["", f"No transactions recorded {what}. Send something like <code>12 coffee</code>."]
 
-    # 7 · Analyst commentary (AI)
+    # 7 · Forecast: what the records say comes next
+    fcast = None
+    try:
+        fcast = await fc.build_forecast(s, user, max(today, end))
+    except Exception:  # a forecast must never stop the report itself
+        log.exception("forecast failed")
+    if fcast and fcast.get("has_data") and fcast.get("month"):
+        rows, points, note = fc.report_rows(fcast, kind)
+        sec += 1
+        lines += ["", heading(sec, "Forecast"), table([["", f"Expected ({c})"]] + rows, "lr")]
+        if points:
+            lines += ["", "<b>What the data says</b>"] + [f"• {html.escape(p)}" for p in points]
+        lines.append(f"<i>{html.escape(note)} More: /forecast</i>")
+
+    # 8 · Analyst commentary (AI)
     if with_ai and ai.enabled() and cur["count"] > 0:
         try:
             extra = {}
             if nw is not None:
                 extra = {"net_worth": float(nw.net), "assets": float(nw.assets),
                          "liabilities": float(nw.liabilities)}
+            if fcast and fcast.get("has_data"):
+                extra["forecast"] = fcast["conclusions"]
             ins = await ai.insights(sv.stats_for_ai(cur, prev, extra), f"{label} ({range_text})")
             sec += 1
             lines += ["", heading(sec, "Analyst commentary"), html.escape(ins.summary)]
@@ -342,7 +359,13 @@ async def build_report(s: AsyncSession, user: User, kind: str, today: date | Non
     if work and work["days"]:
         wchart = work_chart(work, {"period": period, "range": range_text, "currency": c, "prev_work": pw,
                                    "prev_short": prev_short, "prev_label": spec["prev_label"], "footer": spec["footer"]})
-    return Report("\n".join(lines), chart, wchart)
+    fchart = None
+    if fcast and fcast.get("has_data") and fcast.get("month"):
+        try:
+            fchart = forecast_chart(fcast, spec["footer"])
+        except Exception:
+            log.exception("forecast chart failed")
+    return Report("\n".join(lines), chart, wchart, fchart)
 
 
 GOOD_BAR, BAD_BAR, NAVY_BAR = "#1aab40", "#d64554", "#12239e"  # Power BI theme accents
