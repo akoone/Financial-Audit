@@ -289,6 +289,9 @@
   .kv { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--sep);
         font-variant-numeric: tabular-nums; }
   .kv:first-child { border-top: 0; }
+  .fc-bar { height: 8px; border-radius: 4px; }
+  .fc-points { margin: 10px 0 4px; padding-left: 18px; font-size: 14px; line-height: 1.4; }
+  .fc-points li { margin: 4px 0; }
   .kv .k { color: var(--hint); }
   .kv.strong { font-weight: 650; }
   .kv.strong .k { color: var(--text); }
@@ -526,7 +529,7 @@ function fitText(el, max = 48, min = 26) {
   while (el.scrollWidth > el.clientWidth && size > min) { size -= 2; el.style.fontSize = size + "px"; }
 }
 async function refreshMe() { try { S.me = await api("/api/me"); } catch (e) {} }
-async function afterChange() { S.dash = null; S.histData = null; await refreshMe(); }
+async function afterChange() { S.dash = null; S.histData = null; S.fc = null; await refreshMe(); }
 const accById = id => S.me.accounts.find(a => a.id === id);
 const baseCur = () => S.me.user.base_currency;
 const serverToday = () => (S.me && S.me.user && S.me.user.today) || todayIso();
@@ -955,6 +958,7 @@ async function renderHome() {
       <b>Set the real balance of your cash and cards</b> once, and it becomes right.</div><span aria-hidden="true">›</span></button>` : ""}
     ${tzBanner ? `<div class="banner" id="tz-banner"><div class="grow">Reports are sent on <b>${esc(S.me.user.timezone)}</b> time. Use your phone's timezone, <b>${esc(deviceTz)}</b>?</div>
       <button class="btn" id="tz-use">Use it</button><button class="x" id="tz-x" aria-label="Dismiss">✕</button></div>` : ""}
+    <div class="card fc-card" id="fc-card" ${S.fc && !S.fc.has_data ? "hidden" : ""}>${S.fc ? forecastCard(S.fc) : `<h3>Forecast</h3><div class="muted small">Working out where your money is heading…</div>`}</div>
     ${otherRows.length ? `<div class="card"><h3>Other money moves <span class="muted small" style="font-weight:400">not spending or income</span></h3>
       ${otherRows.map(([k, l, type]) => `<button type="button" class="row other-row" ${type ? `data-type="${type}"` : `data-debts="1"`}>
         <span class="main"><div class="t">${l}</div></span><span class="amt">${esc(money(Math.abs(o[k]), c))}</span></button>`).join("")}</div>` : ""}
@@ -1035,7 +1039,49 @@ async function renderHome() {
     };
     $("#tz-x", el).onclick = () => { store.set("tz-dismiss", deviceTz); $("#tz-banner").remove(); };
   }
+  bindForecast(el);
+  if (!S.fc) loadForecast();
   renderCharts();
+}
+
+// ---------- forecast ----------
+async function loadForecast() {
+  try { S.fc = await api("/api/forecast"); } catch (e) { S.fc = {has_data: false, conclusions: []}; }
+  const card = $("#fc-card");
+  if (!card || S.view !== "home") return;
+  card.hidden = !S.fc.has_data;
+  card.innerHTML = forecastCard(S.fc);
+  bindForecast($("#v-home"));
+}
+
+function forecastCard(f) {
+  if (!f || !f.has_data || !f.month) return "";
+  const m = f.month, c = f.currency, p = f.net_worth_path, lm = f.last_month;
+  const pct = m.spend > 0 ? Math.min(100, m.spent / m.spend * 100) : 0;
+  const vsLast = lm.complete && lm.expense ? (m.spend - lm.expense) / lm.expense * 100 : null;
+  const pts = f.conclusions || [];
+  return `<h3>Forecast · ${esc(m.label)} <button class="link" id="fc-send">Full forecast ›</button></h3>
+    <div class="note">From ${f.history_days} days of records · confidence ${esc(f.confidence)}</div>
+    <div class="kv"><span class="k">Month-end spending</span><span><b>${esc(money(Math.round(m.spend), c))}</b></span></div>
+    <div class="muted small" style="margin:-4px 0 6px">likely ${esc(short(m.spend_low))} – ${esc(short(m.spend_high))}${vsLast !== null && Math.abs(vsLast) >= 3 ? ` · <span class="${vsLast > 0 ? "neg" : "pos"}">${vsLast > 0 ? "▲" : "▼"} ${Math.abs(vsLast).toFixed(0)}% vs ${esc(lm.label)}</span>` : ""}</div>
+    <div class="bar fc-bar" title="Spent so far"><i style="width:${pct.toFixed(1)}%"></i></div>
+    <div class="muted small" style="margin:4px 0 8px">${esc(short(m.spent))} spent so far · ${m.days_left} day${m.days_left === 1 ? "" : "s"} left</div>
+    ${m.income > 0 ? `<div class="kv"><span class="k">Expected income</span><span>${esc(money(Math.round(m.income), c))}</span></div>
+    <div class="kv"><span class="k">Expected savings</span><span class="${m.net < 0 ? "neg" : "pos"}">${esc(money(Math.round(m.net), c))}</span></div>` : ""}
+    <div class="kv"><span class="k">${esc(f.next_month.label)} spending</span><span>${esc(money(Math.round(f.next_month.spend), c))}</span></div>
+    <div class="kv"><span class="k">Net worth in 12 months</span><span>${esc(money(Math.round(p.in["12"]), c))}</span></div>
+    ${pts.length ? `<ul class="fc-points">${pts.slice(0, 4).map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+      ${pts.length > 4 ? `<button class="link" id="fc-more">Show ${pts.length - 4} more</button><ul class="fc-points" id="fc-rest" hidden>${pts.slice(4).map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}` : ""}`;
+}
+
+function bindForecast(el) {
+  const more = $("#fc-more", el);
+  if (more) more.onclick = () => { $("#fc-rest", el).hidden = false; more.remove(); };
+  const send = $("#fc-send", el);
+  if (send) send.onclick = async () => {
+    try { await api("/api/send", {method: "POST", body: {what: "forecast"}}); haptic("success"); toast("Sent. Check your chat with the bot."); }
+    catch (e) { toast(e.message); }
+  };
 }
 
 function renderCharts() {

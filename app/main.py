@@ -28,6 +28,7 @@ log = logging.getLogger("app.main")
 COMMANDS = [
     ("app", "Open the app"),
     ("report", "Report with chart and AI advice"),
+    ("forecast", "Where your money is heading"),
     ("balance", "All account balances"),
     ("networth", "Assets, debts and net worth"),
     ("history", "Recent transactions"),
@@ -47,7 +48,7 @@ DESCRIPTION = (
     "• Just type it: \"Spent 50k on lunch\" or \"+3m salary\"\n"
     "• Send a receipt photo or a payment screenshot\n"
     "• Forward bank SMS alerts\n"
-    "• Daily, weekly and monthly reports with charts\n"
+    "• Daily, weekly and monthly reports with charts and forecasts\n"
     "• Open the app for the dashboard, history and statements\n\n"
     "Your records are private to you."
 )

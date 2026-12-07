@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import ai, db, fx, importers, ocr, powerbi, services as sv
+from . import ai, db, forecast as fc, fx, importers, ocr, powerbi, services as sv
 from .config import get_settings
 from .models import (
     ACCOUNT_TYPES, LIABILITY_TYPES, VALUED_TYPES, Account, AuditLog, Category, CategoryRule, ReceiptItem,
@@ -1126,6 +1126,14 @@ def create_app(bot: Bot | None = None, dp: Dispatcher | None = None) -> FastAPI:
                 await bot.send_message(user.telegram_id, statement_text(st))
                 await bot.send_document(user.telegram_id, BufferedInputFile(
                     sv.statement_xlsx(st), f"statement_{start}_{end}.xlsx"))
+            elif what == "forecast":
+                from .bot import forecast_text
+                from .charts import forecast_chart
+                f = await fc.build_forecast(s, user)
+                png = forecast_chart(f, f"Prepared {today:%d %b %Y}") if f.get("month") else None
+                if png:
+                    await bot.send_photo(user.telegram_id, BufferedInputFile(png, "forecast.png"))
+                await bot.send_message(user.telegram_id, forecast_text(f)[:4096])
             else:
                 raise HTTPException(422, "Unknown file")
         except TelegramForbiddenError:
@@ -1147,6 +1155,12 @@ def create_app(bot: Bot | None = None, dp: Dispatcher | None = None) -> FastAPI:
         return Response(data, media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'inline; filename="{table}.csv"',
                                  "Cache-Control": "no-store"})
+
+    @app.get("/api/forecast")
+    async def forecast_api(ctx: Ctx = Depends(get_ctx)):
+        """Forecast from the user's records: month end, next month, net worth, debts, work."""
+        s, user = ctx.s, ctx.need()
+        return fc.to_json(await fc.build_forecast(s, user))
 
     @app.get("/api/powerbi")
     async def bi_links(new: bool = False, ctx: Ctx = Depends(get_ctx)):

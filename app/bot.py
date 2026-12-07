@@ -17,7 +17,7 @@ from aiogram.types import (
 )
 from sqlalchemy import select
 
-from . import ai, db, fx, importers, ocr, services as sv
+from . import ai, db, forecast as fc, fx, importers, ocr, services as sv
 from .config import get_settings
 from .models import ACCOUNT_TYPES, LIABILITY_TYPES, Receipt, ReceiptItem, ReportSchedule, Transaction, User
 from .parser import parse_entry
@@ -45,6 +45,7 @@ HELP = """<b>How to log money</b>
 /balance – all accounts
 /networth – assets, debts, net worth
 /report day|week|month|year – report with chart and AI advice
+/forecast – where your money is heading: month end, savings, net worth, debts
 /dashboard – interactive charts
 /history – last transactions (edit/delete)
 /undo – delete the last entry
@@ -357,6 +358,8 @@ async def send_report(bot: Bot, s, user: User, kind: str, chat_id: int | None = 
         await bot.send_photo(chat_id, BufferedInputFile(rep.chart, "report.png"))
     if rep.work_chart:
         await bot.send_photo(chat_id, BufferedInputFile(rep.work_chart, "work.png"))
+    if rep.forecast_chart:
+        await bot.send_photo(chat_id, BufferedInputFile(rep.forecast_chart, "forecast.png"))
     chunks = split_message(rep.text)
     for i, chunk in enumerate(chunks):
         await bot.send_message(chat_id, chunk, reply_markup=markup if i == len(chunks) - 1 else None)
@@ -393,6 +396,70 @@ async def report(msg: Message, command: CommandObject, bot: Bot, s, user):
         return
     await bot.send_chat_action(msg.chat.id, "typing")
     await send_report(bot, s, user, kind, msg.chat.id)
+
+
+def forecast_text(f: dict) -> str:
+    """The full forecast as a chat message."""
+    c = f["currency"]
+    n = fc._n
+    if not f.get("has_data") or not f.get("month"):
+        return "🔮 <b>Forecast</b>\n\n" + html.escape(f["conclusions"][0])
+    m, nm, t, w = f["month"], f["next_month"], f["tomorrow"], f["week"]
+    lines = ["🔮 <b>FORECAST</b>", f"<i>From {f['history_days']} days of records · confidence {f['confidence']} · {c}</i>", ""]
+    lines += ["<b>What the data says</b>"] + [f"• {html.escape(x)}" for x in f["conclusions"]]
+    rows = [["Tomorrow", n(t["spend"])], ["Next 7 days", n(w["spend"])],
+            [f"{m['label']} spending", n(m["spend"])], ["  likely range", f"{fc._compact(m['spend_low'])}–{fc._compact(m['spend_high'])}"],
+            [f"{m['label']} income", n(m["income"])], [f"{m['label']} savings", n(m["net"])],
+            [f"{nm['label']} spending", n(nm["spend"])], [f"{nm['label']} income", n(nm["income"])]]
+    lines += ["", "<b>Spending and income</b>", "<pre>" + "\n".join(
+        f"{a:<18}{b:>16}" for a, b in rows) + "</pre>"]
+    p, r = f["net_worth_path"], f["runway"]
+    rows = [["Now", n(f["net_worth"])]] + [[f"In {k} months", n(p["in"][k])] for k in (3, 6, 12)]
+    lines += ["", "<b>Net worth</b>", "<pre>" + "\n".join(f"{a:<18}{b:>16}" for a, b in rows) + "</pre>",
+              f"<i>Pace {'+' if p['monthly_change'] >= 0 else '−'}{n(abs(p['monthly_change']))} a month, from {html.escape(p['basis'])}.</i>"]
+    if r["months"] is not None:
+        lines.append(f"Cash cushion: <b>{r['months']:.1f} months</b> of spending ({n(r['liquid'])} {c}).")
+    bills = m["upcoming_bills"] + m["upcoming_income"]
+    if bills:
+        lines += ["", "<b>Coming up this month</b>"] + [
+            f"• {b['day']:%d %b} {html.escape(b['name'])}: {'+' if b in m['upcoming_income'] else '−'}{n(b['amount'])}"
+            + (" (late)" if b.get("late") else "") for b in sorted(bills, key=lambda x: x["day"])]
+    if f.get("over"):
+        lines += ["", "<b>Watch these categories</b>"] + [
+            f"• {html.escape(x['name'])}: {n(x['projected'])} expected"
+            + (f" vs usual {n(x['usual'])}" if x["usual"] else " (new)") for x in f["over"]]
+    if f.get("debts"):
+        lines += ["", "<b>Debts</b>"]
+        for d in f["debts"]:
+            s = f"• {html.escape(d['name'])} ({'owes you' if d['owes_me'] else 'you owe'}) {n(d['left'])} {d['currency']}: "
+            s += f"paid off ~{d['eta']:%d %b %Y}" if d["eta"] else "no repayments lately"
+            if d["due"]:
+                s += f", due {d['due']:%d %b %Y}"
+            lines.append(s + (" ⚠️" if d["late"] else ""))
+    wk = f.get("work")
+    if wk and wk["pay_per_day"]:
+        lines += ["", "<b>Work</b>", f"{wk['days_per_week']:.1f} days a week × {n(wk['pay_per_day'])} a day → "
+                  f"about {n(wk['next_week'])} a week, {n(wk['month_expected'])} this month."
+                  + (f" Unpaid so far: {n(wk['unpaid'])} ({wk['unpaid_days']} days)." if wk["unpaid"] else "")]
+    lines += ["", "<i>How: your average for each weekday over the last 90 days, plus bills and paydays that repeat "
+                  "each month; the range covers about 8 in 10 outcomes. Forecasts are also in every daily, weekly "
+                  "and monthly report.</i>"]
+    return "\n".join(lines)
+
+
+@router.message(Command("forecast", "predict"))
+async def forecast_cmd(msg: Message, bot: Bot, s, user):
+    if not await require_user(msg, user):
+        return
+    await bot.send_chat_action(msg.chat.id, "upload_photo")
+    f = await fc.build_forecast(s, user)
+    if f.get("has_data") and f.get("month"):
+        from .charts import forecast_chart
+        png = forecast_chart(f, f"Prepared {sv.local_today(user):%d %b %Y}")
+        if png:
+            await msg.answer_photo(BufferedInputFile(png, "forecast.png"))
+    for chunk in split_message(forecast_text(f)):
+        await msg.answer(chunk)
 
 
 @router.message(Command("app", "dashboard"))
