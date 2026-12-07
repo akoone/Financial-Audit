@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import io
 import logging
-from datetime import date
+from datetime import date, timedelta
 from itertools import accumulate
 
 import matplotlib
@@ -527,4 +527,124 @@ def work_chart(w: dict, r: dict) -> bytes | None:
             widths=[0.3, 0.1, 0.12, 0.18, 0.18, 0.12])
     foot = cv.blank(M, H - M + 0.02, inner, M - 0.04)
     foot.text(0, 0.5, r["footer"], fontsize=7, color=MUTED, va="center")
+    return cv.png()
+
+
+def forecast_chart(f: dict, footer: str = "") -> bytes | None:
+    """Forecast page: KPI cards, cumulative spending (actual, expected, 80% range), monthly
+    spending with the next month's forecast and trend line, and the category outlook."""
+    if not f.get("has_data") or not f.get("month"):
+        return None
+    m, c = f["month"], f["currency"]
+    H = 0.86 + G + 1.15 + G + 2.75 + G + 2.55 + M
+    cv = Canvas(H)
+    conf = {"low": "Low", "medium": "Medium", "high": "High"}[f["confidence"]]
+    _title_bar(cv, "Forecast", f"{m['label']} outlook", f"based on {f['history_days']} days of records",
+               [("Confidence", conf), ("Method", "Weekday avg + bills"), ("Currency", c)])
+    inner = W - 2 * M
+    lm = f["last_month"]
+    p = f["net_worth_path"]
+    tiles = [
+        {"label": f"{m['label']} spending (forecast)", "value": _headline(m["spend"]),
+         "delta": delta_text(m["spend"], lm["expense"], higher_is_better=False, vs=lm["label"][:3]) if lm["complete"] and lm["expense"] else None,
+         "note": f"{_headline(m['spend_low'])} – {_headline(m['spend_high'])}"},
+        {"label": f"{m['label']} income (forecast)", "value": _headline(m["income"]), "bar": GOOD,
+         "note": f"{_headline(m['earned'])} received so far"},
+        {"label": "Expected savings", "value": _headline(m["net"]), "bar": GOOD if m["net"] >= 0 else BAD,
+         "note": f"{m['savings_rate']:.0f}% of income" if m["savings_rate"] is not None else "no income expected"},
+        {"label": "Net worth in 12 months", "value": _headline(p["in"][12]), "bar": PREV_C,
+         "note": f"{'+' if p['monthly_change'] >= 0 else '−'}{_headline(abs(p['monthly_change']))} a month"},
+    ]
+    y = 0.86 + G
+    kw = (inner - G * (len(tiles) - 1)) / len(tiles)
+    for i, t in enumerate(tiles):
+        _kpi(cv, M + i * (kw + G), y, kw, 1.15, t)
+    y += 1.15 + G
+
+    # row 2: cumulative spending this month (2/3) + monthly bars with the forecast (1/3)
+    w3 = (inner - 2 * G) / 3
+    big = 2 * w3 + G
+    path = m["path"]
+    _, rect = cv.card(M, y, big, 2.75, "Spending this month: actual and expected",
+                      f"{m['days_left']} day{'s' if m['days_left'] != 1 else ''} left · shaded = likely range")
+    ax = cv.plot_axes(rect, left=0.5, top=0.32, right=0.75)
+    act, exp, lo, hi = path["actual"], path["expected"], path["low"], path["high"]
+    n_act = len(act)
+    xs_e = list(range(n_act - 1, n_act + len(exp)))
+    hs = ax.plot(range(n_act), act, color=BRAND, lw=2.4)
+    ax.fill_between(range(n_act), act, color=BRAND, alpha=0.08, lw=0)
+    labels = ["Actual"]
+    if exp:
+        hs += ax.plot(xs_e, [act[-1]] + exp, color=BRAND, lw=1.8, ls=(0, (4, 2.5)))
+        ax.fill_between(xs_e, [act[-1]] + lo, [act[-1]] + hi, color=BRAND, alpha=0.14, lw=0)
+        labels.append("Expected")
+        ax.plot([xs_e[-1]], [exp[-1]], "o", ms=6, color=BRAND, mec="white", mew=1.5, zorder=5)
+        ax.annotate(_short(exp[-1]), (xs_e[-1], exp[-1]), xytext=(7, 0), textcoords="offset points",
+                    fontsize=9, color=INK, weight="bold", va="center")
+    ax.plot([n_act - 1], [act[-1]], "o", ms=5, color=BRAND, mec="white", mew=1.2, zorder=5)
+    if path["last_month_total"]:
+        hs.append(ax.axhline(path["last_month_total"], color=PREV_C, lw=1.1, ls=(0, (2, 2))))
+        labels.append(f"{lm['label']} total")
+    total_days = n_act + len(exp)
+    ax.set_xlim(-0.3, total_days - 0.7)
+    ax.set_ylim(0, max(act + hi + [path["last_month_total"] or 0, 1]) * 1.12)
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: _short(v)))
+    ax.yaxis.set_major_locator(MaxNLocator(5))
+    start = path["start"]
+    _day_ticks(ax, [start + timedelta(days=i) for i in range(total_days)])
+    _legend(ax, hs, labels)
+
+    _, rect = cv.card(M + big + G, y, w3, 2.75, "Monthly spending", f"+ {f['next_month']['label']} forecast")
+    ax = cv.plot_axes(rect, left=0.45, top=0.12)
+    t = f.get("trend")
+    vals = [(mm.strftime("%b"), v) for mm, v, _ in (t["values"] if t else [])]
+    vals.append((m["label"][:3], m["spend"]))
+    vals.append((f["next_month"]["label"][:3], f["next_month"]["spend"]))
+    nv = len(vals)
+    for i, (lab, v) in enumerate(vals):
+        fc = BRAND if i < nv - 2 else "white"
+        ax.bar(i, v, 0.62, color=fc, ec=BRAND, lw=1.2, hatch="////" if i >= nv - 2 else None)
+    if t and t["months"] >= 3:
+        k = t["months"]
+        icpt = t["mean"] - t["slope"] * (k - 1) / 2
+        ax.plot([0, nv - 1], [icpt, icpt + t["slope"] * (nv - 1)], color=PREV_C, lw=1.1, ls=(0, (3, 2)))
+    ax.annotate(_short(vals[-1][1]), (nv - 1, vals[-1][1]), xytext=(0, 3), textcoords="offset points",
+                ha="center", fontsize=7.5, color=INK, weight="bold")
+    ax.set_xticks(range(nv))
+    ax.set_xticklabels([v[0] for v in vals])
+    ax.set_xlim(-0.6, nv - 0.4)
+    ax.set_ylim(0, max([v for _, v in vals] + [1]) * 1.18)
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: _short(v)))
+    ax.yaxis.set_major_locator(MaxNLocator(4))
+    ax.tick_params(axis="x", labelsize=7.5)
+    y += 2.75 + G
+
+    # row 3: category outlook (2/3) + coming up (1/3)
+    _, rect = cv.card(M, y, big, 2.55, "Category outlook for the month", "usual = average of the last 3 months")
+    rows, colors = [], []
+    for x in f.get("categories", [])[:6]:
+        if x["usual"]:
+            ch = (x["projected"] - x["usual"]) / x["usual"] * 100
+            txt, col = (f"{'▲' if ch > 0 else '▼'} {abs(ch):.0f}%", BAD if ch > 20 else GOOD if ch < -5 else MUTED) if abs(ch) >= 1 else ("■ 0%", MUTED)
+        else:
+            txt, col = "new", BAD if x in f.get("over", []) else MUTED
+        rows.append([x["name"][:22], f"{x['so_far']:,.0f}", f"{x['projected']:,.0f}", f"{x['usual']:,.0f}" if x["usual"] else "–", txt])
+        colors.append([None, None, None, MUTED, col])
+    _matrix(cv, rect, ["Category", "So far", "Forecast", "Usual", "vs usual"], rows, colors,
+            widths=[0.32, 0.17, 0.19, 0.17, 0.15])
+    _, rect = cv.card(M + big + G, y, w3, 2.55, "Coming up", "regular bills and paydays")
+    up = [(u["day"], u["name"], -u["amount"]) for u in m["upcoming_bills"]] + \
+         [(u["day"], u["name"], u["amount"]) for u in m["upcoming_income"]]
+    up.sort(key=lambda r: r[0])
+    if up:
+        _matrix(cv, rect, ["Date", "What", "Amount"],
+                [[d.strftime("%d %b"), nm[:16], f"{'+' if a > 0 else '−'}{abs(a):,.0f}"] for d, nm, a in up[:6]],
+                [[None, None, GOOD if a > 0 else BAD] for _, _, a in up[:6]], widths=[0.25, 0.45, 0.30])
+    else:
+        cv.blank(*rect).text(0.5, 0.5, "No regular bills or paydays\nleft this month", ha="center", va="center",
+                             color=MUTED, fontsize=9)
+    foot = cv.blank(M, H - M + 0.02, inner, M - 0.04)
+    foot.text(0, 0.5, footer or "Forecast from your records", fontsize=7, color=MUTED, va="center")
+    foot.text(1, 0.5, "Weekday averages over 90 days + regular bills · range covers about 8 in 10 outcomes",
+              fontsize=7, color=MUTED, va="center", ha="right")
     return cv.png()
