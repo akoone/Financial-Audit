@@ -413,7 +413,14 @@ async def test_work_notes(client, s):
     assert (await client.get("/api/notes", params={"month": "2026-11"})).json()["addresses"] == ["Chilonzor 9, house 12"]
     assert [x["title"] for x in (await client.get("/api/notes", params={"q": "chilonzor"})).json()["items"]] == ["Tiling"]
     aziz = r.json()
-    assert aziz["client"] == "Aziz aka" and aziz["paid"] is False
+    assert aziz["client"] == "Aziz aka" and aziz["paid"] is False and aziz["coworkers"] == []
+    # "worked with": names are cleaned, de-duplicated, searchable and offered again on later entries
+    r = await client.patch(f"/api/notes/{aziz['id']}", json={"coworkers": [" Bobur ", "Jasur", "bobur", ""]})
+    assert r.json()["coworkers"] == ["Bobur", "Jasur"]
+    await client.post("/api/notes", json={"title": "Painting", "worked": True, "day": "2026-11-05", "coworkers": "Sardor, Jasur"})
+    assert (await client.get("/api/notes", params={"month": "2026-11"})).json()["coworkers"] == ["Sardor", "Jasur", "Bobur"]
+    assert [x["title"] for x in (await client.get("/api/notes", params={"q": "bobur"})).json()["items"]] == ["Tiling"]
+    assert (await client.post("/api/notes", json={"title": "x", "coworkers": 5})).status_code == 422
     r = await client.patch(f"/api/notes/{aziz['id']}", json={"paid": True})
     assert r.json()["paid"] is True and r.json()["paid_on"]
     lst = (await client.get("/api/notes", params={"month": "2026-11", "client": "Aziz aka"})).json()
