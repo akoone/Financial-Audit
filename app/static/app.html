@@ -594,7 +594,7 @@ async function renderNotes() {
       <div class="grow"><div class="wr-d">${esc(longDay(n.day))}${n.minutes ? ` · ${hm(n.minutes)}` : ""}${n.start && n.end ? ` <span class="muted">(${n.start}–${n.end})</span>` : n.hours_default ? ` <span class="muted dflt">(07:00–17:00, default)</span>` : ""}</div>
         <div class="wr-t">${esc(n.title || n.body.split("\n")[0] || (n.address ? "" : "Work day"))}</div>
         ${n.address ? `<div class="wr-a">📍 ${esc(n.address)}</div>` : ""}
-        <div class="wr-m">${n.client && N.client === null ? `<span class="who">👤 ${esc(n.client)}</span>` : ""}${n.extra_pay || n.extra_minutes ? `<span class="xtra">⏱ Extra${n.extra_minutes ? " " + hm(n.extra_minutes) : ""}${n.extra_pay ? " +" + esc(short(n.extra_pay)) : ""}</span>` : ""}${n.paid ? `<span class="got">💰 Received ${esc(shortDay(n.paid_on))}</span>` : ""}</div></div>
+        <div class="wr-m">${n.client && N.client === null ? `<span class="who">👤 ${esc(n.client)}</span>` : ""}${(n.coworkers || []).length ? `<span class="who">👥 with ${esc(n.coworkers.join(", "))}</span>` : ""}${n.extra_pay || n.extra_minutes ? `<span class="xtra">⏱ Extra${n.extra_minutes ? " " + hm(n.extra_minutes) : ""}${n.extra_pay ? " +" + esc(short(n.extra_pay)) : ""}</span>` : ""}${n.paid ? `<span class="got">💰 Received ${esc(shortDay(n.paid_on))}</span>` : ""}</div></div>
       ${n.total_pay ? `<div class="wr-pay">${esc(money(n.total_pay, ""))}${n.hourly ? `<small>≈ ${esc(short(n.hourly))}/h</small>` : ""}</div>` : ""}</div>`;
   el.innerHTML = `
     <div class="chips scroll" id="nt-who" style="margin-bottom:10px">
@@ -719,6 +719,12 @@ function openNote(n, day) {
     <input class="inp" id="ne-client" list="ne-clients" value="${esc(n.client)}" placeholder="e.g. Aziz aka" maxlength="60" autocomplete="off">
     <datalist id="ne-clients">${clients.map(c => `<option value="${esc(c)}">`).join("")}</datalist>
     ${clients.length ? `<div class="chips scroll" style="margin-top:6px">${clients.map(c => `<button type="button" class="chip" data-pick="${esc(c)}">${esc(c)}</button>`).join("")}</div>` : ""}
+    <label class="label" for="ne-cw" style="margin-top:10px">Worked with</label>
+    <div class="chips wrap" id="ne-cws"></div>
+    <div class="btn-row" style="gap:8px;align-items:center;margin-top:6px">
+      <input class="inp" id="ne-cw" list="ne-cwl" placeholder="Add a name, e.g. Bobur" maxlength="60" autocomplete="off" enterkeyhint="done" style="flex:1">
+      <button type="button" class="chip add" id="ne-cw-add">＋ Add</button></div>
+    <datalist id="ne-cwl">${((N.data && N.data.coworkers) || []).map(c => `<option value="${esc(c)}">`).join("")}</datalist>
     <label class="label" for="ne-addr" style="margin-top:10px">Address</label>
     <div class="btn-row" style="gap:8px;align-items:center">
       <input class="inp" id="ne-addr" list="ne-addrs" value="${esc(n.address || "")}" placeholder="Where you worked" maxlength="200" autocomplete="off" style="flex:1">
@@ -785,6 +791,33 @@ function openNote(n, day) {
     const fillRate = () => { const r = rates[$("#ne-client", root).value.trim()]; const f = $("#ne-pay", root); if (r && !f.value) { f.value = r; f.dispatchEvent(new Event("input", {bubbles: true})); } };
     $$("[data-pick]", root).forEach(b => b.onclick = () => { $("#ne-client", root).value = b.dataset.pick; fillRate(); });
     $("#ne-client", root).onchange = fillRate;
+    // "Worked with": every name used before stays as a chip; tap to pick, tap again to drop
+    const cwSel = [...(n.coworkers || [])];
+    const cwAll = [...cwSel];
+    ((N.data && N.data.coworkers) || []).forEach(c => { if (!cwAll.some(x => x.toLowerCase() === c.toLowerCase())) cwAll.push(c); });
+    const cwOn = c => cwSel.some(x => x.toLowerCase() === c.toLowerCase());
+    const cwDraw = () => {
+      $("#ne-cws", root).innerHTML = cwAll.map(c => `<button type="button" class="chip ${cwOn(c) ? "on" : ""}" data-cw="${esc(c)}" aria-pressed="${cwOn(c)}">${cwOn(c) ? "✓ " : ""}${esc(c)}</button>`).join("")
+        || `<span class="muted small">Names you add here are kept for next time</span>`;
+      $$("[data-cw]", root).forEach(b => b.onclick = () => {
+        const c = b.dataset.cw, i = cwSel.findIndex(x => x.toLowerCase() === c.toLowerCase());
+        if (i >= 0) cwSel.splice(i, 1); else cwSel.push(c);
+        haptic("light"); cwDraw();
+      });
+    };
+    const cwInput = $("#ne-cw", root);
+    const cwAdd = () => {
+      cwInput.value.split(",").map(x => x.replace(/\s+/g, " ").trim()).filter(Boolean).forEach(name => {
+        const known = cwAll.find(x => x.toLowerCase() === name.toLowerCase());
+        if (!known) cwAll.unshift(name);
+        if (!cwOn(name)) cwSel.push(known || name);
+      });
+      cwInput.value = ""; cwDraw();
+    };
+    $("#ne-cw-add", root).onclick = cwAdd;
+    cwInput.onkeydown = e => { if (e.key === "Enter" || e.key === ",") { e.preventDefault(); cwAdd(); } };
+    cwInput.onchange = () => { if (cwAll.some(x => x.toLowerCase() === cwInput.value.trim().toLowerCase())) cwAdd(); };
+    cwDraw();
     const addr = $("#ne-addr", root), mapBtn = $("#ne-map", root);
     addr.oninput = () => { mapBtn.hidden = !addr.value.trim(); };
     mapBtn.onclick = () => { const u = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(addr.value.trim());
@@ -795,6 +828,7 @@ function openNote(n, day) {
       const w = $("#ne-worked", root).checked, paid = w && $("#ne-paid", root).checked;
       const payload = {day: $("#ne-day", root).value || day, client: $("#ne-client", root).value, title: $("#ne-title", root).value,
                        address: $("#ne-addr", root).value,
+                       coworkers: (cwAdd(), cwSel),
                        body: body.value, color, pinned, worked: w, start: t("s"), end: t("e"), break_min: $("#ne-break", root).value || 0,
                        pay: $("#ne-pay", root).value, extra_hours: $("#ne-xh", root).value, extra_pay: $("#ne-xp", root).value,
                        extra_note: $("#ne-xn", root).value,

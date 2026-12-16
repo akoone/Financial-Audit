@@ -662,7 +662,7 @@ def create_app(bot: Bot | None = None, dp: Dispatcher | None = None) -> FastAPI:
         return {"id": n.id, "day": str(n.day), "title": n.title, "body": n.body, "color": n.color, "pinned": n.pinned,
                 "archived": bool(n.archived),
                 "worked": n.worked, "start": n.start, "end": n.end, "break_min": n.break_min, "minutes": n.minutes,
-                "client": n.client or "", "address": n.address or "", "paid": bool(n.paid), "paid_on": str(n.paid_on) if n.paid_on else None,
+                "client": n.client or "", "address": n.address or "", "coworkers": n.coworker_list, "paid": bool(n.paid), "paid_on": str(n.paid_on) if n.paid_on else None,
                 "pay": _f(n.pay or 0), "income_tx_id": n.income_tx_id,
                 "extra_minutes": n.extra_minutes or 0, "extra_pay": _f(n.extra_pay or 0), "extra_note": n.extra_note or "",
                 "total_pay": _f(n.total_pay), "hours_default": bool(n.worked and not n.hours_entered),
@@ -715,6 +715,19 @@ def create_app(bot: Bot | None = None, dp: Dispatcher | None = None) -> FastAPI:
             n.address = " ".join(str(body["address"] or "").split())[:200]
         if "client" in body:
             n.client = " ".join(str(body["client"] or "").split())[:60]
+        if "coworkers" in body:  # a list of names, or one string "Ali, Vali"
+            raw = body["coworkers"] or []
+            if isinstance(raw, str):
+                raw = raw.split(",")
+            if not isinstance(raw, list):
+                raise HTTPException(422, "Worked with is a list of names")
+            names, seen = [], set()
+            for x in raw:
+                name = " ".join(str(x or "").replace(",", " ").split())[:60]
+                if name and name.lower() not in seen:
+                    seen.add(name.lower())
+                    names.append(name)
+            n.coworkers = ", ".join(names[:20])
         if "paid" in body:
             n.paid = bool(body["paid"])
             if not n.paid:
@@ -774,7 +787,7 @@ def create_app(bot: Bot | None = None, dp: Dispatcher | None = None) -> FastAPI:
         if q:
             like = f"%{q}%"
             cond.append(or_(WorkNote.title.ilike(like), WorkNote.body.ilike(like), WorkNote.address.ilike(like),
-                            WorkNote.client.ilike(like)))
+                            WorkNote.client.ilike(like), WorkNote.coworkers.ilike(like)))
         else:
             cond.append(WorkNote.day.between(m_start, m_end))
         rows = (await s.execute(select(WorkNote).where(
@@ -796,10 +809,20 @@ def create_app(bot: Bot | None = None, dp: Dispatcher | None = None) -> FastAPI:
             WorkNote.user_id == user.id, WorkNote.address != "").group_by(WorkNote.address)
             .order_by(func.max(WorkNote.day).desc()).limit(30))).all()
         addresses = [a for a, _ in addr_rows if a]
+        # everyone ever entered under "Worked with", most recently worked with first, offered on new entries
+        cw_rows = (await s.execute(select(WorkNote.coworkers).where(
+            WorkNote.user_id == user.id, func.coalesce(WorkNote.coworkers, "") != "")
+            .order_by(WorkNote.day.desc(), WorkNote.id.desc()))).scalars()
+        coworkers, seen_cw = [], set()
+        for row in cw_rows:
+            for name in (c.strip() for c in row.split(",")):
+                if name and name.lower() not in seen_cw:
+                    seen_cw.add(name.lower())
+                    coworkers.append(name)
         worked_days = sorted({str(n.day) for n in month_rows if n.worked})
         return {"month": f"{m_start:%Y-%m}", "today": str(today), "items": [note_json(n) for n in rows],
                 "days": sorted({str(n.day) for n in month_rows}), "worked_days": worked_days,
-                "clients": clients, "rates": rates, "addresses": addresses, "archived_count": archived_count, "currency": user.base_currency,
+                "clients": clients, "rates": rates, "addresses": addresses, "coworkers": coworkers, "archived_count": archived_count, "currency": user.base_currency,
                 "summary": {"worked_days": len(worked_days), "minutes": sum(n.minutes for n in month_rows),
                             "notes": len(month_rows),
                             "unpaid_days": len({n.day for n in work if not n.paid}),
@@ -838,7 +861,7 @@ def create_app(bot: Bot | None = None, dp: Dispatcher | None = None) -> FastAPI:
         s, user = ctx.s, ctx.need()
         today = sv.local_today(user)
         n = WorkNote(user_id=user.id, day=today, title="", body="", color="", pinned=False, worked=False,
-                     start="", end="", break_min=0, client="", address="", paid=False, pay=Decimal(0), archived=False,
+                     start="", end="", break_min=0, client="", address="", coworkers="", paid=False, pay=Decimal(0), archived=False,
                      extra_minutes=0, extra_pay=Decimal(0), extra_note="")
         _apply_note(n, body, today)
         if not (n.title or n.body.strip() or n.worked):

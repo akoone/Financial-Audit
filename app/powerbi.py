@@ -103,9 +103,9 @@ async def rows(s: AsyncSession, user: User, table: str) -> tuple[list[str], list
     if table == "work":
         notes = list((await s.execute(select(WorkNote).where(WorkNote.user_id == user.id, WorkNote.worked.is_(True))
                                       .order_by(WorkNote.day))).scalars())
-        head = ["date", "month", "person", "hours", "hours_entered", f"day_pay_{c}", f"extra_pay_{c}",
+        head = ["date", "month", "person", "worked_with", "hours", "hours_entered", f"day_pay_{c}", f"extra_pay_{c}",
                 f"total_pay_{c}", "paid", "paid_on"]
-        return head, [[n.day.isoformat(), n.day.strftime("%Y-%m"), n.client, f"{n.minutes / 60:.2f}",
+        return head, [[n.day.isoformat(), n.day.strftime("%Y-%m"), n.client, n.coworkers or "", f"{n.minutes / 60:.2f}",
                        "yes" if n.hours_entered else "no", _num(n.pay), _num(n.extra_pay), _num(n.total_pay),
                        "yes" if n.paid else "no", n.paid_on.isoformat() if n.paid_on else ""] for n in notes]
     raise KeyError(table)

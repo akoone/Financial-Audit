@@ -224,6 +224,7 @@ class WorkNote(Base):
     break_min: Mapped[int] = mapped_column(Integer, default=0)
     client: Mapped[str] = mapped_column(String(60), default="")  # who the work was for; keeps lists apart
     address: Mapped[str] = mapped_column(String(200), default="")  # where the work was
+    coworkers: Mapped[str] = mapped_column(String(600), default="")  # who worked alongside, "Ali, Vali"
     paid: Mapped[bool] = mapped_column(Boolean, default=False)  # ticked: money for this day was received
     paid_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     pay: Mapped[Decimal] = mapped_column(Money, default=0)  # what the day earns, in the base currency
@@ -249,6 +250,10 @@ class WorkNote(Base):
         if mins <= 0:
             mins += 24 * 60
         return max(0, mins - ((self.break_min or 0) if self.hours_entered else 0)) + extra
+
+    @property
+    def coworker_list(self) -> list[str]:
+        return [x for x in (c.strip() for c in (self.coworkers or "").split(",")) if x]
 
     @property
     def hours_entered(self) -> bool:
